@@ -43,6 +43,6 @@
 The project is configured with **JDK 17**, **Android Gradle Plugin 8.10.1**, **Kotlin 2.1.0**, and **Android SDK 36**.
 
 ```bash
-git clone [https://github.com/s0me1/BitRate.git](https://github.com/s0me1/BitRate.git)
+git clone [https://github.com/s0meone-dev/BitRate.git](https://github.com/s0meone-dev/BitRate.git)
 cd BitRate
 ./gradlew assembleDebug
