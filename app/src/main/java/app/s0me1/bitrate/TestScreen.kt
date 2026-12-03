@@ -354,11 +354,9 @@ private fun ResultCard(
                 }
                 Text(
                     if (test.isRandom) {
-                        "${fmtIops(stat.iops)} IOPS
-${strings.latencyLabel(fmtLatency(stat.latencyUs))}"
+                        "${fmtIops(stat.iops)} IOPS\n${strings.latencyLabel(fmtLatency(stat.latencyUs))}"
                     } else {
-                        "${strings.blockRandomInfo}
-${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
+                        "${strings.blockRandomInfo}\n${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

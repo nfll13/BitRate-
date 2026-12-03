@@ -114,8 +114,7 @@ fun buildShareText(
         }
         appendLine()
     }
-    append("
-${strings.shareTestedWith}")
+    append("\n${strings.shareTestedWith}")
 }
 
 fun shareText(ctx: Context, text: String, chooserTitle: String) {

@@ -226,10 +226,8 @@ val IndonesianStrings = AppStrings(
     syncWriteShort = "tulis sinkron",
     bufferWriteShort = "tulis buffer",
     changeInSettings = "Ubah di Pengaturan",
-    testingStatus = "Sedang diuji
- ",
-    notTestedStatus = "Belum diuji
- ",
+    testingStatus = "Sedang diuji\n ",
+    notTestedStatus = "Belum diuji\n ",
     latencyLabel = { "Latensi $it" },
     peakLabel = { "Puncak $it" },
     blockRandomInfo = "Blok 1 MB • Data acak",
@@ -381,10 +379,8 @@ val EnglishStrings = AppStrings(
     syncWriteShort = "sync write",
     bufferWriteShort = "buffered write",
     changeInSettings = "Configure in Settings",
-    testingStatus = "Testing…
- ",
-    notTestedStatus = "Not tested
- ",
+    testingStatus = "Testing…\n ",
+    notTestedStatus = "Not tested\n ",
     latencyLabel = { "Latency $it" },
     peakLabel = { "Peak $it" },
     blockRandomInfo = "1 MB block • Random data",
@@ -536,10 +532,8 @@ val ChineseStrings = AppStrings(
     syncWriteShort = "同步写入",
     bufferWriteShort = "缓冲写入",
     changeInSettings = "前往设置调整",
-    testingStatus = "测试中…
- ",
-    notTestedStatus = "未测试
- ",
+    testingStatus = "测试中…\n ",
+    notTestedStatus = "未测试\n ",
     latencyLabel = { "延迟 $it" },
     peakLabel = { "峰值 $it" },
     blockRandomInfo = "1 MB 块 • 随机数据",
@@ -691,10 +685,8 @@ val RussianStrings = AppStrings(
     syncWriteShort = "синхр. запись",
     bufferWriteShort = "буфер. запись",
     changeInSettings = "Изменить в настройках",
-    testingStatus = "Тестирование…
- ",
-    notTestedStatus = "Не проверено
- ",
+    testingStatus = "Тестирование…\n ",
+    notTestedStatus = "Не проверено\n ",
     latencyLabel = { "Задержка $it" },
     peakLabel = { "Пик $it" },
     blockRandomInfo = "Блок 1 МБ • Случ. данные",
@@ -846,10 +838,8 @@ val JavaneseStrings = AppStrings(
     syncWriteShort = "tulis sinkron",
     bufferWriteShort = "tulis buffer",
     changeInSettings = "Ganti ing Setelan",
-    testingStatus = "Lagi diuji…
- ",
-    notTestedStatus = "Durung diuji
- ",
+    testingStatus = "Lagi diuji…\n ",
+    notTestedStatus = "Durung diuji\n ",
     latencyLabel = { "Latensi $it" },
     peakLabel = { "Puncak $it" },
     blockRandomInfo = "Blok 1 MB • Data acak",
