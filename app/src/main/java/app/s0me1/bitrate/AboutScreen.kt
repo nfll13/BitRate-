@@ -43,7 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 private const val GITHUB_URL = "https://github.com/s0me1"
-private const val TELEGRAM_URL = "https://t.me/s0meone"
+private const val TELEGRAM_URL = "https://t.me/AndroidManifestXML"
 private const val GPL_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 private const val APACHE_URL = "https://www.apache.org/licenses/LICENSE-2.0"
 

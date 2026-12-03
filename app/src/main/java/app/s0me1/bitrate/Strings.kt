@@ -307,7 +307,7 @@ val IndonesianStrings = AppStrings(
     builtWithLabel = "Dibuat dengan",
     designLabel = "Desain",
     openGithub = "GitHub (@s0me1)",
-    openTelegram = "Telegram (@s0meone)",
+    openTelegram = "Telegram (@AndroidManifestXML)",
     featuresSection = "Fitur",
     featureList = listOf(
         "Tes sekuensial baca dan tulis (MB/s + kecepatan puncak)",
@@ -460,7 +460,7 @@ val EnglishStrings = AppStrings(
     builtWithLabel = "Built with",
     designLabel = "Design",
     openGithub = "GitHub (@s0me1)",
-    openTelegram = "Telegram (@s0meone)",
+    openTelegram = "Telegram (@AndroidManifestXML)",
     featuresSection = "Features",
     featureList = listOf(
         "Sequential read & write benchmark (MB/s + peak speed)",
@@ -613,7 +613,7 @@ val ChineseStrings = AppStrings(
     builtWithLabel = "开发技术",
     designLabel = "界面设计",
     openGithub = "GitHub (@s0me1)",
-    openTelegram = "Telegram (@s0meone)",
+    openTelegram = "Telegram (@AndroidManifestXML)",
     featuresSection = "功能特性",
     featureList = listOf(
         "顺序读取与写入测试 (MB/s 及峰值速度)",
@@ -766,7 +766,7 @@ val RussianStrings = AppStrings(
     builtWithLabel = "Стек",
     designLabel = "Дизайн",
     openGithub = "GitHub (@s0me1)",
-    openTelegram = "Telegram (@s0meone)",
+    openTelegram = "Telegram (@AndroidManifestXML)",
     featuresSection = "Возможности",
     featureList = listOf(
         "Последовательное чтение и запись (МБ/с + пиковая скорость)",
@@ -919,7 +919,7 @@ val JavaneseStrings = AppStrings(
     builtWithLabel = "Digawe nganggo",
     designLabel = "Desain",
     openGithub = "GitHub (@s0me1)",
-    openTelegram = "Telegram (@s0meone)",
+    openTelegram = "Telegram (@AndroidManifestXML)",
     featuresSection = "Fitur",
     featureList = listOf(
         "Tes waca lan tulis urut (MB/s + kacepetan puncak)",
