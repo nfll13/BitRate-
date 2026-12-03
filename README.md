@@ -2,7 +2,7 @@
 
 Aplikasi benchmark kecepatan penyimpanan (Storage Benchmark) modern untuk Android, dibangun dengan Kotlin, Jetpack Compose, dan Material Design 3 Expressive.
 
-**Developer:** [s0me1](https://github.com/s0me1) (Telegram: [@s0meone](https://t.me/s0meone))  
+**Developer:** [s0me1](https://github.com/s0me1) (Telegram: [@AndroidManifestXML](https://t.me/AndroidManifestXML))  
 **Package ID:** `app.s0me1.bitrate`  
 **Versi:** `1.0.0-HotFix`  
 **Lisensi:** GPL-3.0-or-later
