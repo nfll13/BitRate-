@@ -4,73 +4,45 @@
 
 # BitRate
 
-**Emulate almost any Android firmware — HTC Sense, TouchWiz, MIUI, AOSP — on a modern phone.** A fork of [AEmulator](https://github.com/uxazu/AEmulator) with more features and fixes.
-
-**🇬🇧 English** · [🇷🇺 Русский](docs/i18n/README.ru.md) · [🇺🇦 Українська](docs/i18n/README.uk.md) · [🇩🇪 Deutsch](docs/i18n/README.de.md) · [🇫🇷 Français](docs/i18n/README.fr.md) · [🇪🇸 Español](docs/i18n/README.es.md) · [🇧🇷 Português](docs/i18n/README.pt-BR.md) · [🇮🇹 Italiano](docs/i18n/README.it.md) · [🇵🇱 Polski](docs/i18n/README.pl.md) · [🇹🇷 Türkçe](docs/i18n/README.tr.md) · [🇸🇦 العربية](docs/i18n/README.ar.md) · [🇮🇷 فارسی](docs/i18n/README.fa.md) · [🇮🇳 हिन्दी](docs/i18n/README.hi.md) · [🇮🇩 Indonesia](docs/i18n/README.id.md) · [🇻🇳 Tiếng Việt](docs/i18n/README.vi.md) · [🇨🇳 简体中文](docs/i18n/README.zh-CN.md) · [🇯🇵 日本語](docs/i18n/README.ja.md) · [🇰🇷 한국어](docs/i18n/README.ko.md)
-
-</div>
+**A modern, non-synthetic Android storage benchmark utility — Sequential, Random 4K, IOPS & Latency.** Built with Kotlin, Jetpack Compose, and Material Design 3 Expressive.
 
 ---
 
-AEmulator Plus boots a real Android 1.0–17 system image straight from a firmware file you already have. It translates the old ARM code with a patched QEMU, emulates the kernel’s binder, draws with your phone’s GPU and plays sound through Android’s audio stack — everything runs inside a normal app. This project was made almost entirely with Claude Sonnet 5.5 (and the original emulator with Opus 5.5).
+</div>
 
 ## Features
 
-- Import almost any firmware format: Android-x86 `.iso`, CWM/TWRP ZIP, Samsung Odin `.tar.md5`, Google factory `.tgz`, `system.img`, OTA `system.new.dat.br`, Motorola `.sbf`, sparse images, EDL images, Spreadtrum `.pac`, HTC `.nbh`, HTC `RUU.exe`, and many other formats
-- Vendor skins work as shipped if compatible: HTC Sense, Samsung TouchWiz, MIUI, AOSP
-- Hardware graphics through the GL bridge, sound, touch and multitouch, network with a modern TLS proxy
-- Shared memory-card folder for APKs, music and photos
-- **VM screen themes and theme editor**: the navigation bar and the frame around the guest screen follow a theme — Original, Sunset, Gingerbread 2.x, Honeycomb 3.x, Holo 4.x or Lollipop 5.x — or your own, made in an editor with a live preview (key shapes and size, bar/key/pressed/frame colours, glow and halo, floating or flat bar, frame picture, rounded screen corners). Themes can be shared as `.aetheme` files. App settings › Appearance › VM screen theme.
-- **Arrange your library**: press and hold a ROM and drag it up or down to reorder it (classic list and 0.0.0.3 grid), and group ROMs into named folders that open and close — drop a ROM on a folder, or use its ⋮ menu › Move to folder
-- Material 3 Expressive interface in 19 languages
-- Free and open source (GPL-3.0)
+- **Real-File Testing (No Simulation)**: All benchmarks operate on real physical files filled with incompressible random data inside app-private storage, automatically cleaned up upon completion
+- **Sequential Read & Write**: Benchmarks using 1 MB blocks, measuring average throughput (`MB/s` or `KB/s`) and peak speed, ending write tests with `fsync` to ensure data is flushed to flash storage
+- **Random 4K Read & Write**: Performs `pread`/`pwrite` operations at 4 KB aligned random offsets, reporting **IOPS**, average latency (`µs`/`ms`), and throughput (`KB/s` or `MB/s`) across 1–8 configurable threads (queue depth)
+- **Synchronous Write Mode (`O_DSYNC`)**: Forces every 4 KB write directly to storage, bypassing RAM buffers for accurate real-world IOPS
+- **Anti-Cache & Page Cache Flushing**: Invokes `fsync` and `posix_fadvise(DONTNEED)` prior to read tests and supports file sizes up to **4 GB** to bypass RAM page cache
+- **Quick Test Presets**: Built-in **Quick**, **Standard**, and **Anti-Cache (2GB)** profiles for one-tap benchmarking
+- **Storage Tier Estimation**: Automatically estimates internal storage hardware class (**eMMC 5.1**, **UFS 2.1/2.2**, **UFS 3.0/3.1**, **UFS 4.0**) based on measured throughput
+- **Storage, RAM & Swap (ZRAM) Monitor**: Displays capacity and free space for internal storage and mounted SD Cards/USB drives, alongside physical RAM, *Kernel Page Cache*, and *Swap / ZRAM* usage
+- **Real-Time Live Graph & Local History**: Plots live throughput curves during tests, stores up to 100 test results locally, and supports copying or sharing formatted reports
+- **Material 3 Expressive & Predictive Back**: Supports Light/Dark themes, *Dynamic Color* (Material You), and AOSP *Predictive Back* gesture animations
+- **Multi-Language**: Available in 5 languages — English, Indonesia, 简体中文 (Chinese), Русский (Russian), and Basa Jawa (Javanese)
+- **Zero Permissions & Complete Privacy**: Requires zero special permissions, makes no network connections, contains no ads, and collects no telemetry
+- **Free and Open Source**: Licensed under GPL-3.0-or-later
 
-## Quick start
+## Quick Start
 
-1. Download the APK from [Releases](https://github.com/somerandomusernam2/AEmulator-Plus/releases) and install it.
-2. Open AEmulator Plus → **Add firmware** and pick the file. Import takes a few minutes.
-3. Press **Start**. The first boot is slower: the system optimises its apps.
-4. Use the ⋮ menu for volume, power button and logs; the ⚙️ button opens app settings and language.
+1. Download the APK from the **Releases** page or **Actions** tab and install it on your device.
+2. Open **BitRate**, select the desired test types (*Seq Read*, *Seq Write*, *Rand Read*, *Rand Write*), and pick a preset profile.
+3. Press **Start test** and wait for the benchmark to finish (close background apps beforehand for the most accurate results).
+4. Tap the **⚙️** button in the top-right corner to configure test file sizes (128 MB – 4 GB), 4K test duration, thread count, storage location (Internal / SD Card / USB), speed unit, and language.
 
 ## Requirements
 
-- Android 8.0+ on a 64-bit ARM phone (arm64-v8a)
-- About 1–3 GB of free space per firmware
-- A Snapdragon SoC is recommended, due to several issues with Mali GPUs
+- **Android 8.0 (API 26)** or later
+- Free storage space equal to the selected test file size + 64 MB buffer
 
-## Build from source
+## Build from Source
 
-The tested app release build uses JDK 21 and Android SDK 36. See [build/source instructions](docs/build-source.md), including native toolchain details and signing. 
+The project is configured with **JDK 17**, **Android Gradle Plugin 8.10.1**, **Kotlin 2.1.0**, and **Android SDK 36**.
 
 ```bash
-git clone https://github.com/somerandomusernam2/AEmulator-Plus.git
-cd AEmulator-Plus
-./gradlew copyReleaseApks
-```
-
-## Credits
-
-AEmulator Plus grew out of the HTC Desire HD and HTC One M7 emulators by [the original author](https://t.me/istratiit_ech) — their engine made this project possible.
-
-This is a modified fork of [uxazu/AEmulator](https://github.com/uxazu/AEmulator), which additionally uses many features from [drel4/AEmulator-Sunset](https://github.com/drel4/AEmulator-Sunset).
-### Contributors 
-- @RYuhMine - ZTE MMI images support, Wear SDK build fixes, ro.hardware value changer
-- @afonsocarolas - configurable emulated SIM cards, Wi-Fi, Portuguese (Portugal) translation, .sin and .ftf files importer, camera improvements, 3D UI and device skins
-- @felipevidal640-hue - Microphone support
-- @power690 - host battery reporter improvements, host resolution setting fix, boot card never minimizing on native engine fix
-- @TwrpGuy - massive help with maintaining the ROM catalog and uploads to it
-- RVM on Telegram - improvements to Mali GPU support, fixes for Samsung Behold II
-
-## Links
-
-- My fork: [somerandomusernam2/AEmulator-Plus](https://github.com/somerandomusernam2/AEmulator-Plus)
-- Upstream: [uxazu/AEmulator](https://github.com/uxazu/AEmulator)
-- AEmulator-Sunset (huge credits for many features): [drel4/AEmulator-Sunset](https://github.com/drel4/AEmulator-Sunset)
-- Author: [somerandomusername2](https://github.com/somerandomusernam2)
-- Original author: [t.me/istratiit_ech](https://t.me/istratiit_ech)
-
-## License
-
-GPL-3.0. Android, trademarks and firmware belong to their owners.
-
-See [dated modification notices](NOTICE.md) and the [outstanding source/licensing audit](docs/license-audit.md). The GPL label is not a certification that every bundled prebuilt has complete matching source.
+git clone [https://github.com/s0me1/BitRate.git](https://github.com/s0me1/BitRate.git)
+cd BitRate
+./gradlew assembleDebug
