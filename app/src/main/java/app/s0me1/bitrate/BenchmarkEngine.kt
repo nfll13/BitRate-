@@ -44,7 +44,7 @@ object BenchmarkEngine {
     private const val RAND_BLOCK = 4096 // 4 KB
     private const val SYNC_CHUNK_BYTES = 32L shl 20 // Flush & drop cache setiap 32 MB
     private const val READ_DROP_CHUNK_BYTES = 16L shl 20 // Drop read-ahead cache setiap 16 MB
-    private const val RAM_BUF_BYTES = 64 shl 20 // 64 MB x 2 = 128 MB working set
+    private const val RAM_WORKER_BUF_BYTES = 4 shl 20 // 4 MB src + 4 MB dst per thread (32 MB total across 4 threads)
     private const val TICK_NS = 150_000_000L // ~6.7 Hz smooth chart sampling
     private const val POSIX_FADV_DONTNEED = 4
 
@@ -657,39 +657,73 @@ object BenchmarkEngine {
 
     private suspend fun ramTest(emit: (BenchEvent) -> Unit): Stat {
         val durationNs = 4_000_000_000L
-        val src = allocateRandomDirectBuffer(RAM_BUF_BYTES)
-        val dst = ByteBuffer.allocateDirect(RAM_BUF_BYTES)
-        var bytesTransferred = 0L
-        val t0 = System.nanoTime()
-        var lastT = t0
-        var lastB = 0L
-        var peakBps = 0.0
-
-        while (System.nanoTime() - t0 < durationNs) {
-            checkCancelled()
-            currentCoroutineContext().ensureActive()
-            src.clear()
-            dst.clear()
-            dst.put(src)
-            val check = dst.getLong(0) xor dst.getLong(RAM_BUF_BYTES / 2)
-            if (check == Long.MIN_VALUE) {
-                src.putLong(0, check)
-            }
-            bytesTransferred += RAM_BUF_BYTES.toLong()
-
-            val now = System.nanoTime()
-            if (now - lastT >= TICK_NS) {
-                val bps = (bytesTransferred - lastB) / ((now - lastT) / 1e9)
-                if (bps > peakBps) peakBps = bps
-                val frac = ((now - t0).toFloat() / durationNs).coerceIn(0f, 1f)
-                emit(BenchEvent.Tick(TestType.RAM_TEST, frac, bps, 0.0))
-                lastT = now
-                lastB = bytesTransferred
-            }
+        val workerCount = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        val bufBytes = try {
+            val probe = ByteBuffer.allocateDirect(RAM_WORKER_BUF_BYTES)
+            probe.putLong(0, 1L)
+            RAM_WORKER_BUF_BYTES
+        } catch (_: OutOfMemoryError) {
+            1 shl 20 // Fallback aman 1 MB per worker jika memori sangat terbatas
         }
 
+        val totalTransferred = AtomicLong(0L)
+        val t0 = System.nanoTime()
+        var peakBps = 0.0
+
+        coroutineScope {
+            val jobs = (0 until workerCount).map { idx ->
+                async(Dispatchers.Default) {
+                    val src = allocateRandomDirectBuffer(bufBytes)
+                    val dst = ByteBuffer.allocateDirect(bufBytes)
+                    val stepBytes = bufBytes.toLong() * 2L // Read + Write DRAM bus traffic
+                    var localBytes = 0L
+                    var sink = idx.toLong()
+                    while (!cancelRequested && isActive && System.nanoTime() - t0 < durationNs) {
+                        src.clear()
+                        dst.clear()
+                        dst.put(src)
+                        sink = sink xor dst.getLong(0) xor dst.getLong(bufBytes ushr 1)
+                        localBytes += stepBytes
+                        if (localBytes >= (16L shl 20)) {
+                            totalTransferred.addAndGet(localBytes)
+                            localBytes = 0L
+                        }
+                    }
+                    if (localBytes > 0L) {
+                        totalTransferred.addAndGet(localBytes)
+                    }
+                    if (sink == Long.MIN_VALUE) {
+                        totalTransferred.addAndGet(0L)
+                    }
+                }
+            }
+
+            var lastT = t0
+            var lastB = 0L
+            while (jobs.any { it.isActive }) {
+                if (cancelRequested) {
+                    jobs.forEach { it.cancel() }
+                    break
+                }
+                delay(150)
+                val now = System.nanoTime()
+                val cur = totalTransferred.get()
+                val dt = (now - lastT) / 1e9
+                if (dt > 0.0) {
+                    val bps = (cur - lastB) / dt
+                    if (bps > peakBps) peakBps = bps
+                    val frac = ((now - t0).toFloat() / durationNs).coerceIn(0f, 1f)
+                    emit(BenchEvent.Tick(TestType.RAM_TEST, frac, bps, 0.0))
+                }
+                lastT = now
+                lastB = cur
+            }
+            jobs.awaitAll()
+        }
+
+        checkCancelled()
         val secs = ((System.nanoTime() - t0) / 1e9).coerceAtLeast(1e-6)
-        val avgBps = bytesTransferred / secs
+        val avgBps = totalTransferred.get() / secs
         return Stat(
             bytesPerSec = avgBps,
             peakBytesPerSec = maxOf(avgBps, peakBps),
