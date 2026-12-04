@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,9 +50,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -107,41 +110,40 @@ fun BitRateApp() {
             val scope = rememberCoroutineScope()
             val density = LocalDensity.current
 
-            // 0f = layar sekunder penuh, 1f = selesai kembali ke layar utama
+            // Animasi buka/tutup menu biasa (slide horizontal standar)
+            val enterProgress = remember { Animatable(0f) }
+
+            // Animasi predictive back (0f = layar penuh, 1f = selesai kembali)
+            // Dibaca HANYA di dalam graphicsLayer / drawBehind agar 0 recomposition saat swipe!
             val backProgress = remember { Animatable(0f) }
             var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+            var touchDy by remember { mutableFloatStateOf(0f) }
 
             fun navigateToOverlay(target: Screen) {
                 scope.launch {
-                    swipeEdge = BackEventCompat.EDGE_LEFT
-                    backProgress.snapTo(1f)
+                    backProgress.snapTo(0f)
+                    touchDy = 0f
+                    enterProgress.snapTo(1f)
                     screen = target
-                    backProgress.animateTo(
+                    enterProgress.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
+                        animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
                     )
                 }
             }
 
-            fun dismissOverlayAnimated() {
+            fun dismissOverlayNormal() {
                 scope.launch {
                     if (screen != Screen.MAIN) {
-                        backProgress.animateTo(
+                        enterProgress.animateTo(
                             targetValue = 1f,
-                            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                            animationSpec = tween(durationMillis = 185, easing = FastOutSlowInEasing),
                         )
                         screen = Screen.MAIN
+                        enterProgress.snapTo(0f)
                         backProgress.snapTo(0f)
                     } else if (tab != MainTab.TEST) {
-                        backProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
-                        )
                         tab = MainTab.TEST
-                        backProgress.snapTo(0f)
                     }
                 }
             }
@@ -149,21 +151,29 @@ fun BitRateApp() {
             val canPredictiveBack = screen != Screen.MAIN || tab != MainTab.TEST
 
             PredictiveBackHandler(enabled = canPredictiveBack) { progress ->
+                var initialY = Float.NaN
+                val screenHeightPx = view.height.coerceAtLeast(1).toFloat()
                 try {
+                    enterProgress.snapTo(0f)
                     progress.collect { event ->
+                        if (initialY.isNaN()) {
+                            initialY = event.touchY
+                        }
                         swipeEdge = event.swipeEdge
+                        touchDy = ((event.touchY - initialY) / screenHeightPx).coerceIn(-1f, 1f)
                         backProgress.snapTo(event.progress.coerceIn(0f, 1f))
                     }
                     // Gestur back dilepas -> lanjutkan animasi keluar lalu tutup layar
                     backProgress.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                     )
                     if (screen != Screen.MAIN) {
                         screen = Screen.MAIN
                     } else if (tab != MainTab.TEST) {
                         tab = MainTab.TEST
                     }
+                    touchDy = 0f
                     backProgress.snapTo(0f)
                 } catch (e: CancellationException) {
                     // Gestur back dibatalkan -> kembalikan kartu layar dengan pegas
@@ -174,14 +184,18 @@ fun BitRateApp() {
                             stiffness = Spring.StiffnessMedium,
                         ),
                     )
+                    touchDy = 0f
                     throw e
                 }
             }
 
-            val p = backProgress.value
-            val dir = if (swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-            val bgShiftPx = with(density) { 28.dp.toPx() }
-            val fgShiftPx = with(density) { 64.dp.toPx() }
+            val bgShiftPx = with(density) { 24.dp.toPx() }
+            val fgShiftPx = with(density) { 52.dp.toPx() }
+            val vertShiftPx = with(density) { 28.dp.toPx() }
+            val cardCornerPx = with(density) { 28.dp.toPx() }
+            val borderStrokePx = with(density) { 1.dp.toPx() }
+            val cardShape = remember { RoundedCornerShape(28.dp) }
+            val cardBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
             Box(
                 Modifier
@@ -189,17 +203,20 @@ fun BitRateApp() {
                     .background(MaterialTheme.colorScheme.background)
             ) {
                 if (screen == Screen.MAIN) {
-                    // Saat di tab HISTORY/STORAGE dan menggeser balik, tampilkan preview tab TEST di belakang
-                    if (tab != MainTab.TEST && p > 0.001f) {
-                        val bgScale = 0.94f + (p * 0.06f)
+                    if (tab != MainTab.TEST) {
+                        // Lapisan preview tab Test selalu siap di belakang tanpa mount lag saat mulai swipe
                         Box(
                             Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    scaleX = bgScale
-                                    scaleY = bgScale
-                                    translationX = -dir * (1f - p) * bgShiftPx
-                                    alpha = 0.6f + (p * 0.4f)
+                                    val p = backProgress.value
+                                    if (p > 0.001f) {
+                                        val dir = if (swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                                        val bgScale = 0.94f + (p * 0.06f)
+                                        scaleX = bgScale
+                                        scaleY = bgScale
+                                        translationX = -dir * (1f - p) * bgShiftPx
+                                    }
                                 }
                         ) {
                             MainScreen(
@@ -210,36 +227,55 @@ fun BitRateApp() {
                                 onAbout = { navigateToOverlay(Screen.ABOUT) },
                             )
                         }
+
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.28f * (1f - p)))
+                                .drawBehind {
+                                    val p = backProgress.value
+                                    if (p > 0.001f) {
+                                        drawRect(Color.Black.copy(alpha = 0.34f * (1f - p)))
+                                    }
+                                }
                         )
                     }
-
-                    val activeTabScale = if (tab != MainTab.TEST && p > 0.001f) 1f - (p * 0.12f) else 1f
-                    val activeTabRadius = if (tab != MainTab.TEST && p > 0.001f) (p * 28f).dp else 0.dp
-                    val activeTabShape = RoundedCornerShape(activeTabRadius)
 
                     Box(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
+                                val p = backProgress.value
                                 if (tab != MainTab.TEST && p > 0.001f) {
-                                    scaleX = activeTabScale
-                                    scaleY = activeTabScale
+                                    val dir = if (swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                                    val fgScale = 1f - (p * 0.11f)
+                                    scaleX = fgScale
+                                    scaleY = fgScale
                                     translationX = dir * p * fgShiftPx
-                                    shape = activeTabShape
+                                    translationY = touchDy * p * vertShiftPx
+                                    alpha = 1f
+                                    shape = cardShape
                                     clip = true
+                                } else {
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationX = 0f
+                                    translationY = 0f
+                                    alpha = 1f
+                                    clip = false
                                 }
                             }
-                            .then(
+                            .drawWithContent {
+                                drawContent()
+                                val p = backProgress.value
                                 if (tab != MainTab.TEST && p > 0.001f) {
-                                    Modifier.shadow(16.dp, activeTabShape).clip(activeTabShape)
-                                } else {
-                                    Modifier
+                                    drawRoundRect(
+                                        color = cardBorderColor,
+                                        cornerRadius = CornerRadius(cardCornerPx, cardCornerPx),
+                                        style = Stroke(width = borderStrokePx),
+                                    )
                                 }
-                            )
+                            }
+                            .background(MaterialTheme.colorScheme.background)
                     ) {
                         MainScreen(
                             vm = vm,
@@ -250,16 +286,28 @@ fun BitRateApp() {
                         )
                     }
                 } else {
-                    // Layar utama tetap terpasang di lapisan bawah sehingga tidak ada frame drop saat swipe back dimulai
-                    val bgScale = 0.93f + (p * 0.07f)
+                    // Layar utama di lapisan bawah: 0 recomposition saat gestur tarik berjalan
                     Box(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = bgScale
-                                scaleY = bgScale
-                                translationX = -dir * (1f - p) * bgShiftPx
-                                alpha = 0.6f + (p * 0.4f)
+                                val p = backProgress.value
+                                val enter = enterProgress.value
+                                if (enter > 0.001f) {
+                                    translationX = -(1f - enter) * bgShiftPx
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                } else if (p > 0.001f) {
+                                    val dir = if (swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                                    val bgScale = 0.94f + (p * 0.06f)
+                                    scaleX = bgScale
+                                    scaleY = bgScale
+                                    translationX = -dir * (1f - p) * bgShiftPx
+                                } else {
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationX = 0f
+                                }
                             }
                     ) {
                         MainScreen(
@@ -274,43 +322,73 @@ fun BitRateApp() {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.32f * (1f - p)))
+                            .drawBehind {
+                                val p = backProgress.value
+                                val enter = enterProgress.value
+                                if (enter > 0.001f) {
+                                    drawRect(Color.Black.copy(alpha = 0.24f * (1f - enter)))
+                                } else if (p > 0.001f) {
+                                    drawRect(Color.Black.copy(alpha = 0.36f * (1f - p)))
+                                }
+                            }
                     )
 
-                    // Satu instance layar aktif (Settings / About) yang tidak pernah di-remount selama gestur
-                    val fgScale = 1f - (p * 0.14f)
-                    val cornerRadius = (p * 32f).dp
-                    val cardShape = RoundedCornerShape(cornerRadius)
-
+                    // Layar menu aktif (Settings / About):
+                    // - Saat dibuka: animasi slide horizontal standar (tanpa shrink/rounded card)
+                    // - Saat predictive back ditarik: preview kartu rounded 100% opaque seperti Telegram
                     Box(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = fgScale
-                                scaleY = fgScale
-                                translationX = dir * p * fgShiftPx
-                                alpha = (1f - (p * 0.35f)).coerceIn(0f, 1f)
-                                if (p > 0.001f) {
+                                val p = backProgress.value
+                                val enter = enterProgress.value
+                                if (enter > 0.001f) {
+                                    translationX = enter * size.width
+                                    translationY = 0f
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    alpha = 1f
+                                    clip = false
+                                } else if (p > 0.001f) {
+                                    val dir = if (swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                                    val fgScale = 1f - (p * 0.11f)
+                                    scaleX = fgScale
+                                    scaleY = fgScale
+                                    translationX = dir * p * fgShiftPx
+                                    translationY = touchDy * p * vertShiftPx
+                                    alpha = 1f
                                     shape = cardShape
                                     clip = true
+                                } else {
+                                    translationX = 0f
+                                    translationY = 0f
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    alpha = 1f
+                                    clip = false
                                 }
                             }
-                            .then(
-                                if (p > 0.001f) {
-                                    Modifier.shadow(20.dp, cardShape).clip(cardShape)
-                                } else {
-                                    Modifier
+                            .drawWithContent {
+                                drawContent()
+                                val p = backProgress.value
+                                val enter = enterProgress.value
+                                if (enter <= 0.001f && p > 0.001f) {
+                                    drawRoundRect(
+                                        color = cardBorderColor,
+                                        cornerRadius = CornerRadius(cardCornerPx, cardCornerPx),
+                                        style = Stroke(width = borderStrokePx),
+                                    )
                                 }
-                            )
+                            }
                             .background(MaterialTheme.colorScheme.background)
                     ) {
                         when (screen) {
                             Screen.SETTINGS -> SettingsScreen(
                                 vm = vm,
-                                onBack = { dismissOverlayAnimated() },
+                                onBack = { dismissOverlayNormal() },
                             )
                             Screen.ABOUT -> AboutScreen(
-                                onBack = { dismissOverlayAnimated() },
+                                onBack = { dismissOverlayNormal() },
                             )
                             Screen.MAIN -> Unit
                         }

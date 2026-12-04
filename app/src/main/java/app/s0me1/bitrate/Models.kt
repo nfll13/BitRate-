@@ -30,6 +30,7 @@ val defaultSelectedTests = setOf(
     TestType.SEQ_WRITE,
     TestType.RAND_READ,
     TestType.RAND_WRITE,
+    TestType.RAM_TEST,
 )
 
 data class Stat(

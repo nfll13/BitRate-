@@ -27,19 +27,23 @@ class LowSpaceException(val neededMb: Long) : IllegalStateException("Low storage
 /**
  * Mesin benchmark storage & memori.
  * - Menggunakan ByteBuffer.allocateDirect untuk meminimalkan alokasi heap & GC stutter.
- * - Saat ramCache = false: Buffered I/O dengan periodic fdatasync + posix_fadvise(DONTNEED) setiap 32 MB
- *   serta fsync final di dalam jendela waktu tes agar controller UFS/eMMC bekerja pada kecepatan sekuensial
- *   aslinya tanpa hambatan O_DSYNC per-blok maupun efek cache RAM berlebih.
+ * - Saat ramCache = false:
+ *   1) Periodic fdatasync + posix_fadvise(POSIX_FADV_DONTNEED) via Os/Libcore setiap 32 MB.
+ *   2) Sebelum SEQ_READ dan RAND_READ, membersihkan page cache Linux menggunakan kombinasi
+ *      posix_fadvise(DONTNEED) + page-cache eviction stream sehingga pembacaan benar-benar
+ *      mengambil data dari chip NAND/eMMC/UFS fisik (bukan cache RAM).
  * - Mendukung pembatalan instan (cancelNow) dengan menutup FileChannel aktif secara langsung.
  */
 object BenchmarkEngine {
     const val SEQ_NAME = "bitrate_seq.tmp"
     const val RAND_NAME = "bitrate_rand.tmp"
     const val SUSTAINED_NAME = "bitrate_sustained.tmp"
+    private const val EVICT_NAME = "bitrate_evict.tmp"
 
     private const val BLOCK = 1 shl 20 // 1 MB
     private const val RAND_BLOCK = 4096 // 4 KB
     private const val SYNC_CHUNK_BYTES = 32L shl 20 // Flush & drop cache setiap 32 MB
+    private const val READ_DROP_CHUNK_BYTES = 16L shl 20 // Drop read-ahead cache setiap 16 MB
     private const val RAM_BUF_BYTES = 64 shl 20 // 64 MB x 2 = 128 MB working set
     private const val TICK_NS = 150_000_000L // ~6.7 Hz smooth chart sampling
     private const val POSIX_FADV_DONTNEED = 4
@@ -47,6 +51,47 @@ object BenchmarkEngine {
     @Volatile
     private var cancelRequested = false
     private val activeCloseables = CopyOnWriteArrayList<Closeable>()
+
+    private val posixFadviseInvoker: ((FileDescriptor, Long, Long, Int) -> Unit)? by lazy {
+        try {
+            val m = Os::class.java.getDeclaredMethod(
+                "posix_fadvise",
+                FileDescriptor::class.java,
+                Long::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            ).apply { isAccessible = true }
+            return@lazy { fd, off, len, adv ->
+                try {
+                    m.invoke(null, fd, off, len, adv)
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val libcoreCls = Class.forName("libcore.io.Libcore")
+            val osField = libcoreCls.getDeclaredField("os").apply { isAccessible = true }
+            val osObj = osField.get(null)
+            if (osObj != null) {
+                val m = osObj.javaClass.getMethod(
+                    "posix_fadvise",
+                    FileDescriptor::class.java,
+                    Long::class.javaPrimitiveType,
+                    Long::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType
+                )
+                return@lazy { fd, off, len, adv ->
+                    try {
+                        m.invoke(osObj, fd, off, len, adv)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        null
+    }
 
     fun cancelNow() {
         cancelRequested = true
@@ -109,6 +154,7 @@ object BenchmarkEngine {
             val seqFile = File(cfg.dir, SEQ_NAME)
             val randFile = File(cfg.dir, RAND_NAME)
             val sustainedFile = File(cfg.dir, SUSTAINED_NAME)
+            val evictFile = File(cfg.dir, EVICT_NAME)
             val seqBytes = cfg.seqSizeMb.toLong() shl 20
             val randBytes = cfg.randFileMb.toLong() shl 20
 
@@ -129,11 +175,11 @@ object BenchmarkEngine {
                         emit(BenchEvent.Stage(TestType.SEQ_READ, Phase.PREPARING))
                         seqWrite(seqFile, seqBytes, TestType.SEQ_READ, ramCache = true, emit = emit, report = false)
                         if (!cfg.ramCache) {
-                            flushAndDropFile(seqFile)
+                            flushAndEvictFileCache(seqFile, cfg.dir, seqBytes)
                         }
                     } else if (!cfg.ramCache) {
                         emit(BenchEvent.Stage(TestType.SEQ_READ, Phase.PREPARING))
-                        flushAndDropFile(seqFile)
+                        flushAndEvictFileCache(seqFile, cfg.dir, seqBytes)
                     }
                     checkCancelled()
                     emit(BenchEvent.Stage(TestType.SEQ_READ, Phase.RUNNING))
@@ -152,7 +198,7 @@ object BenchmarkEngine {
                     emit(BenchEvent.Stage(first, Phase.PREPARING))
                     seqWrite(randFile, randBytes, first, ramCache = true, emit = emit, report = false)
                     if (!cfg.ramCache) {
-                        flushAndDropFile(randFile)
+                        flushAndEvictFileCache(randFile, cfg.dir, randBytes)
                     }
 
                     if (TestType.RAND_READ in cfg.tests) {
@@ -199,6 +245,7 @@ object BenchmarkEngine {
                 seqFile.delete()
                 randFile.delete()
                 sustainedFile.delete()
+                evictFile.delete()
             }
             results
         }
@@ -216,10 +263,93 @@ object BenchmarkEngine {
         return bb
     }
 
-    private fun flushAndDropFile(file: File) {
+    private fun readKernelPageCacheBytes(): Long {
+        var cached = 0L
+        var buffers = 0L
         try {
-            useTracked(RandomAccessFile(file, "rw")) { raf ->
+            val memFile = File("/proc/meminfo")
+            if (memFile.canRead()) {
+                memFile.forEachLine { line ->
+                    val parts = line.split(":")
+                    if (parts.size == 2) {
+                        val key = parts[0].trim()
+                        if (key == "Cached" || key == "Buffers") {
+                            val kb = parts[1].trim().split(" ").firstOrNull()?.toLongOrNull() ?: 0L
+                            if (key == "Cached") cached = kb * 1024L else buffers = kb * 1024L
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return cached + buffers
+    }
+
+    /**
+     * Memastikan halaman file benar-benar keluar dari Linux Page Cache sebelum pengujian baca:
+     * 1. Sync + posix_fadvise(POSIX_FADV_DONTNEED) pada file target.
+     * 2. Menulis & menghapus file sementara pembersih cache (bitrate_evict.tmp) untuk mendorong
+     *    halaman lama keluar dari daftar LRU page cache kernel (mengatasi FUSE/Scoped Storage/F2FS
+     *    yang mengabaikan posix_fadvise).
+     */
+    private fun flushAndEvictFileCache(targetFile: File, dir: File, targetBytes: Long) {
+        try {
+            useTracked(RandomAccessFile(targetFile, "rw")) { raf ->
                 raf.fd.sync()
+                dropCache(raf.fd, 0L, 0L)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+        }
+
+        val safeFreeDisk = (dir.usableSpace - (96L shl 20)).coerceAtLeast(0L)
+        if (safeFreeDisk < (64L shl 20)) return
+
+        val kernelCache = readKernelPageCacheBytes()
+        val desiredEvict = maxOf(targetBytes * 2L, kernelCache.coerceAtMost(768L shl 20))
+        val evictBytes = minOf(desiredEvict, 1024L shl 20, safeFreeDisk)
+        if (evictBytes < (64L shl 20)) return
+
+        val evictFile = File(dir, EVICT_NAME)
+        val bb = ByteBuffer.allocateDirect(BLOCK)
+        try {
+            useTracked(RandomAccessFile(evictFile, "rw")) { raf ->
+                raf.setLength(0L)
+                val ch = raf.channel
+                var written = 0L
+                var sinceSync = 0L
+                while (written < evictBytes) {
+                    checkCancelled()
+                    val n = minOf(BLOCK.toLong(), evictBytes - written).toInt()
+                    bb.clear()
+                    bb.putLong(0, written)
+                    bb.limit(n)
+                    while (bb.hasRemaining()) {
+                        checkCancelled()
+                        ch.write(bb)
+                    }
+                    written += n
+                    sinceSync += n
+                    if (sinceSync >= SYNC_CHUNK_BYTES) {
+                        ch.force(false)
+                        dropCache(raf.fd, written - sinceSync, sinceSync)
+                        sinceSync = 0L
+                    }
+                }
+                raf.fd.sync()
+                dropCache(raf.fd, 0L, 0L)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+        } finally {
+            evictFile.delete()
+        }
+
+        // Jalankan posix_fadvise ulang pada file target setelah eviksi LRU selesai
+        try {
+            useTracked(RandomAccessFile(targetFile, "r")) { raf ->
                 dropCache(raf.fd, 0L, 0L)
             }
         } catch (e: CancellationException) {
@@ -229,17 +359,7 @@ object BenchmarkEngine {
     }
 
     private fun dropCache(fd: FileDescriptor, offset: Long, length: Long) {
-        try {
-            val method = Os::class.java.getMethod(
-                "posix_fadvise",
-                FileDescriptor::class.java,
-                Long::class.javaPrimitiveType,
-                Long::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType
-            )
-            method.invoke(null, fd, offset, length, POSIX_FADV_DONTNEED)
-        } catch (_: Throwable) {
-        }
+        posixFadviseInvoker?.invoke(fd, offset, length, POSIX_FADV_DONTNEED)
     }
 
     private suspend fun seqWrite(
@@ -274,8 +394,6 @@ object BenchmarkEngine {
                 }
                 written += n
 
-                // Saat ramCache == false: commit tiap 32 MB agar controller UFS/eMMC tetap pada
-                // kecepatan DMA sekuensial penuh tanpa penumpukan page cache RAM berlebih.
                 if (!ramCache && written - lastSyncOffset >= SYNC_CHUNK_BYTES) {
                     checkCancelled()
                     ch.force(false)
@@ -333,7 +451,7 @@ object BenchmarkEngine {
                 val n = ch.read(bb)
                 if (n <= 0) break
                 read += n
-                if (!ramCache && read - lastDropOffset >= SYNC_CHUNK_BYTES) {
+                if (!ramCache && read - lastDropOffset >= READ_DROP_CHUNK_BYTES) {
                     dropCache(raf.fd, lastDropOffset, read - lastDropOffset)
                     lastDropOffset = read
                 }
