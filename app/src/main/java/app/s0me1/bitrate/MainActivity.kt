@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
@@ -111,14 +112,14 @@ fun BitRateApp() {
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background),
                 transitionSpec = {
-                    val anim = tween<Int>(durationMillis = 220, easing = FastOutSlowInEasing)
+                    val slideAnim = tween<IntOffset>(durationMillis = 220, easing = FastOutSlowInEasing)
                     val fadeAnim = tween<Float>(durationMillis = 200, easing = FastOutSlowInEasing)
                     if (targetState != Screen.MAIN) {
-                        (slideInHorizontally(anim) { it / 4 } + fadeIn(fadeAnim)) togetherWith
+                        (slideInHorizontally(slideAnim) { it / 4 } + fadeIn(fadeAnim)) togetherWith
                             fadeOut(tween(160))
                     } else {
                         fadeIn(fadeAnim) togetherWith
-                            (slideOutHorizontally(anim) { it / 4 } + fadeOut(tween(180)))
+                            (slideOutHorizontally(slideAnim) { it / 4 } + fadeOut(tween(180)))
                     }
                 },
             ) { currentScreen ->
