@@ -9,16 +9,37 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.s0me1.bitrate"
+        applicationId = "app.s0me1.bitrate.v2"
         minSdk = 26
         targetSdk = 35
         versionCode = 3
         versionName = "1.1.0"
     }
 
+    signingConfigs {
+        val localDebugKs = file("debug.keystore")
+        if (localDebugKs.exists()) {
+            create("fixedDebug") {
+                storeFile = localDebugKs
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
+        val fixedSigning = signingConfigs.findByName("fixedDebug")
+        debug {
+            if (fixedSigning != null) {
+                signingConfig = fixedSigning
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (fixedSigning != null) {
+                signingConfig = fixedSigning
+            }
         }
     }
 
