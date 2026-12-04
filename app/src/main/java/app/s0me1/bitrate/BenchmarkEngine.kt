@@ -20,65 +20,71 @@ import kotlin.random.Random
 class LowSpaceException(val neededMb: Long) : IllegalStateException("Low storage space: $neededMb MB")
 
 /**
- * Mesin benchmark storage. Semua tes memakai file nyata di penyimpanan,
- * bukan simulasi.
- *
- * - Sekuensial: blok 1 MB, data acak (tidak bisa dikompres), tulis diakhiri fsync.
- * - Acak 4K: pread/pwrite pada offset acak selaras 4 KB.
- * - Cache halaman dibuang dengan fsync + posix_fadvise(DONTNEED) sebelum tes baca.
+ * Mesin benchmark storage & memori.
+ * - Menggunakan ByteBuffer.allocateDirect untuk meminimalkan alokasi heap & GC stutter.
+ * - Saat ramCache = false: O_DSYNC ("rwd") + fsync + posix_fadvise(DONTNEED) untuk mengukur kecepatan murni storage.
+ * - Saat ramCache = true: Buffered I/O ("rw") tanpa pembersihan page cache OS.
  */
 object BenchmarkEngine {
     const val SEQ_NAME = "bitrate_seq.tmp"
     const val RAND_NAME = "bitrate_rand.tmp"
+    const val SUSTAINED_NAME = "bitrate_sustained.tmp"
 
-    private const val BLOCK = 1 shl 20
-    private const val RAND_BLOCK = 4096
-    private const val TICK_NS = 150_000_000L
+    private const val BLOCK = 1 shl 20 // 1 MB
+    private const val RAND_BLOCK = 4096 // 4 KB
+    private const val RAM_BUF_BYTES = 64 shl 20 // 64 MB x 2 = 128 MB working set
+    private const val TICK_NS = 120_000_000L // ~8.3 Hz smooth chart sampling
     private const val POSIX_FADV_DONTNEED = 4
+
+    private fun checkSpace(dir: File, requiredBytes: Long, existingFile: File? = null) {
+        val alreadyUsed = if (existingFile != null && existingFile.exists()) existingFile.length() else 0L
+        val netNeeded = (requiredBytes - alreadyUsed).coerceAtLeast(0L)
+        if (dir.usableSpace < netNeeded + (64L shl 20)) {
+            throw LowSpaceException((netNeeded shr 20) + 64L)
+        }
+    }
 
     suspend fun run(cfg: BenchConfig, emit: (BenchEvent) -> Unit): Map<TestType, Stat> =
         withContext(Dispatchers.IO) {
             val results = LinkedHashMap<TestType, Stat>()
             val seqFile = File(cfg.dir, SEQ_NAME)
             val randFile = File(cfg.dir, RAND_NAME)
+            val sustainedFile = File(cfg.dir, SUSTAINED_NAME)
             val seqBytes = cfg.seqSizeMb.toLong() shl 20
             val randBytes = cfg.randFileMb.toLong() shl 20
 
-            val needSeq = TestType.SEQ_READ in cfg.tests || TestType.SEQ_WRITE in cfg.tests
-            val needRand = cfg.tests.any { it.isRandom }
-            val need = maxOf(if (needSeq) seqBytes else 0L, if (needRand) randBytes else 0L)
-            if (cfg.dir.usableSpace < need + (64L shl 20)) {
-                throw LowSpaceException((need shr 20) + 64L)
-            }
-
             try {
                 if (TestType.SEQ_WRITE in cfg.tests) {
+                    checkSpace(cfg.dir, seqBytes, seqFile)
                     emit(BenchEvent.Stage(TestType.SEQ_WRITE, Phase.RUNNING))
-                    val st = seqWrite(seqFile, seqBytes, TestType.SEQ_WRITE, emit, true)
+                    val st = seqWrite(seqFile, seqBytes, TestType.SEQ_WRITE, cfg.ramCache, emit, true)
                     results[TestType.SEQ_WRITE] = st
                     emit(BenchEvent.Done(TestType.SEQ_WRITE, st))
                 }
 
                 if (TestType.SEQ_READ in cfg.tests) {
+                    checkSpace(cfg.dir, seqBytes, seqFile)
                     if (!seqFile.exists() || seqFile.length() != seqBytes) {
                         emit(BenchEvent.Stage(TestType.SEQ_READ, Phase.PREPARING))
-                        seqWrite(seqFile, seqBytes, TestType.SEQ_READ, emit, false)
-                    } else {
+                        seqWrite(seqFile, seqBytes, TestType.SEQ_READ, cfg.ramCache, emit, false)
+                    } else if (!cfg.ramCache) {
                         emit(BenchEvent.Stage(TestType.SEQ_READ, Phase.PREPARING))
                         flushAndDropFile(seqFile)
                     }
                     emit(BenchEvent.Stage(TestType.SEQ_READ, Phase.RUNNING))
-                    val st = seqRead(seqFile, emit)
+                    val st = seqRead(seqFile, cfg.ramCache, emit)
                     results[TestType.SEQ_READ] = st
                     emit(BenchEvent.Done(TestType.SEQ_READ, st))
                 }
 
                 seqFile.delete()
 
+                val needRand = cfg.tests.any { it.isRandom }
                 if (needRand) {
+                    checkSpace(cfg.dir, randBytes, randFile)
                     val first = TestType.entries.first { it in cfg.tests && it.isRandom }
                     emit(BenchEvent.Stage(first, Phase.PREPARING))
-                    seqWrite(randFile, randBytes, first, emit, false)
+                    seqWrite(randFile, randBytes, first, cfg.ramCache, emit, false)
 
                     if (TestType.RAND_READ in cfg.tests) {
                         emit(BenchEvent.Stage(TestType.RAND_READ, Phase.RUNNING))
@@ -93,24 +99,61 @@ object BenchmarkEngine {
                         emit(BenchEvent.Done(TestType.RAND_WRITE, st))
                     }
                 }
+
+                randFile.delete()
+
+                if (TestType.SUSTAINED_WRITE in cfg.tests) {
+                    val windowBytes = minOf(
+                        maxOf(seqBytes, 512L shl 20),
+                        maxOf(128L shl 20, cfg.dir.usableSpace - (128L shl 20))
+                    )
+                    checkSpace(cfg.dir, windowBytes, sustainedFile)
+                    emit(BenchEvent.Stage(TestType.SUSTAINED_WRITE, Phase.RUNNING))
+                    val st = sustainedWrite(sustainedFile, windowBytes, cfg, emit)
+                    results[TestType.SUSTAINED_WRITE] = st
+                    emit(BenchEvent.Done(TestType.SUSTAINED_WRITE, st))
+                }
+
+                sustainedFile.delete()
+
+                if (TestType.RAM_TEST in cfg.tests) {
+                    emit(BenchEvent.Stage(TestType.RAM_TEST, Phase.RUNNING))
+                    val st = ramTest(emit)
+                    results[TestType.RAM_TEST] = st
+                    emit(BenchEvent.Done(TestType.RAM_TEST, st))
+                }
             } finally {
                 seqFile.delete()
                 randFile.delete()
+                sustainedFile.delete()
             }
             results
         }
+
+    private fun allocateRandomDirectBuffer(size: Int): ByteBuffer {
+        val bb = ByteBuffer.allocateDirect(size)
+        val tmp = ByteArray(minOf(size, 65536))
+        val rnd = Random(System.nanoTime())
+        while (bb.hasRemaining()) {
+            rnd.nextBytes(tmp)
+            val n = minOf(tmp.size, bb.remaining())
+            bb.put(tmp, 0, n)
+        }
+        bb.flip()
+        return bb
+    }
 
     private fun flushAndDropFile(file: File) {
         try {
             RandomAccessFile(file, "rw").use { raf ->
                 raf.fd.sync()
-                dropCache(raf.fd)
+                dropCache(raf.fd, 0L, 0L)
             }
         } catch (_: Throwable) {
         }
     }
 
-    private fun dropCache(fd: FileDescriptor) {
+    private fun dropCache(fd: FileDescriptor, offset: Long, length: Long) {
         try {
             val method = Os::class.java.getMethod(
                 "posix_fadvise",
@@ -119,9 +162,8 @@ object BenchmarkEngine {
                 Long::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType
             )
-            method.invoke(null, fd, 0L, 0L, POSIX_FADV_DONTNEED)
+            method.invoke(null, fd, offset, length, POSIX_FADV_DONTNEED)
         } catch (_: Throwable) {
-            // tidak fatal; hasil baca mungkin sedikit terbantu cache
         }
     }
 
@@ -129,12 +171,14 @@ object BenchmarkEngine {
         file: File,
         total: Long,
         test: TestType,
+        ramCache: Boolean,
         emit: (BenchEvent) -> Unit,
         report: Boolean,
     ): Stat {
-        val data = ByteArray(BLOCK).also { Random(System.nanoTime()).nextBytes(it) }
-        val bb = ByteBuffer.wrap(data)
-        return RandomAccessFile(file, "rw").use { raf ->
+        val bb = allocateRandomDirectBuffer(BLOCK)
+        // Saat ramCache == false, pakai mode "rwd" (O_DSYNC) agar setiap blok langsung masuk ke storage fisik
+        val mode = if (ramCache) "rw" else "rwd"
+        return RandomAccessFile(file, mode).use { raf ->
             raf.setLength(0)
             val ch = raf.channel
             var written = 0L
@@ -161,10 +205,12 @@ object BenchmarkEngine {
                     lastB = written
                 }
             }
-            if (report) emit(BenchEvent.Stage(test, Phase.SYNCING))
-            raf.fd.sync()
-            dropCache(raf.fd)
-            val secs = (System.nanoTime() - t0) / 1e9
+            if (!ramCache) {
+                if (report) emit(BenchEvent.Stage(test, Phase.SYNCING))
+                raf.fd.sync()
+                dropCache(raf.fd, 0L, 0L)
+            }
+            val secs = ((System.nanoTime() - t0) / 1e9).coerceAtLeast(1e-6)
             val avgBps = total / secs
             Stat(
                 bytesPerSec = avgBps,
@@ -173,21 +219,30 @@ object BenchmarkEngine {
         }
     }
 
-    private suspend fun seqRead(file: File, emit: (BenchEvent) -> Unit): Stat {
-        val total = file.length()
+    private suspend fun seqRead(file: File, ramCache: Boolean, emit: (BenchEvent) -> Unit): Stat {
+        val total = file.length().coerceAtLeast(1L)
         return RandomAccessFile(file, "r").use { raf ->
-            dropCache(raf.fd)
-            val buf = ByteArray(BLOCK)
+            if (!ramCache) {
+                dropCache(raf.fd, 0L, 0L)
+            }
+            val ch = raf.channel
+            val bb = ByteBuffer.allocateDirect(BLOCK)
             var read = 0L
+            var lastDropOffset = 0L
             val t0 = System.nanoTime()
             var lastT = t0
             var lastB = 0L
             var peakBps = 0.0
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val n = raf.read(buf)
+                bb.clear()
+                val n = ch.read(bb)
                 if (n < 0) break
                 read += n
+                if (!ramCache && read - lastDropOffset >= (16L shl 20)) {
+                    dropCache(raf.fd, lastDropOffset, read - lastDropOffset)
+                    lastDropOffset = read
+                }
                 val now = System.nanoTime()
                 if (now - lastT >= TICK_NS) {
                     val bps = (read - lastB) / ((now - lastT) / 1e9)
@@ -197,7 +252,7 @@ object BenchmarkEngine {
                     lastB = read
                 }
             }
-            val secs = (System.nanoTime() - t0) / 1e9
+            val secs = ((System.nanoTime() - t0) / 1e9).coerceAtLeast(1e-6)
             val avgBps = read / secs
             Stat(
                 bytesPerSec = avgBps,
@@ -213,14 +268,16 @@ object BenchmarkEngine {
         cfg: BenchConfig,
         emit: (BenchEvent) -> Unit,
     ): Stat {
-        val blocks = (cfg.randFileMb.toLong() shl 20) / RAND_BLOCK
-        val mode = if (write && cfg.syncWrites) "rwd" else "rw"
+        val blocks = ((cfg.randFileMb.toLong() shl 20) / RAND_BLOCK).coerceAtLeast(1L)
+        val mode = if (write && !cfg.ramCache) "rwd" else "rw"
         val durationNs = cfg.randSeconds * 1_000_000_000L
 
         return RandomAccessFile(file, mode).use { raf ->
             val ch = raf.channel
-            raf.fd.sync()
-            dropCache(raf.fd)
+            if (!cfg.ramCache) {
+                raf.fd.sync()
+                dropCache(raf.fd, 0L, 0L)
+            }
             val ops = AtomicLong(0)
             val latNs = AtomicLong(0)
             val t0 = System.nanoTime()
@@ -250,7 +307,7 @@ object BenchmarkEngine {
                 var lastT = t0
                 var lastOps = 0L
                 while (jobs.any { it.isActive }) {
-                    delay(200)
+                    delay(120)
                     val now = System.nanoTime()
                     val cur = ops.get()
                     val dt = (now - lastT) / 1e9
@@ -267,12 +324,12 @@ object BenchmarkEngine {
                 jobs.awaitAll()
             }
 
-            if (write && !cfg.syncWrites) {
+            if (write && !cfg.ramCache) {
                 emit(BenchEvent.Stage(test, Phase.SYNCING))
                 raf.fd.sync()
             }
 
-            val secs = (System.nanoTime() - t0) / 1e9
+            val secs = ((System.nanoTime() - t0) / 1e9).coerceAtLeast(1e-6)
             val total = ops.get().coerceAtLeast(1L)
             val iops = total / secs
             val avgBps = iops * RAND_BLOCK
@@ -283,5 +340,113 @@ object BenchmarkEngine {
                 peakBytesPerSec = maxOf(avgBps, peakBps),
             )
         }
+    }
+
+    private suspend fun sustainedWrite(
+        file: File,
+        windowBytes: Long,
+        cfg: BenchConfig,
+        emit: (BenchEvent) -> Unit,
+    ): Stat {
+        val bb = allocateRandomDirectBuffer(BLOCK)
+        val mode = if (cfg.ramCache) "rw" else "rwd"
+        val durationNs = cfg.sustainedSeconds * 1_000_000_000L
+
+        return RandomAccessFile(file, mode).use { raf ->
+            raf.setLength(0)
+            val ch = raf.channel
+            var totalWritten = 0L
+            var pos = 0L
+            val t0 = System.nanoTime()
+            var lastT = t0
+            var lastB = 0L
+            var peakBps = 0.0
+            var minBps = Double.MAX_VALUE
+
+            while (System.nanoTime() - t0 < durationNs) {
+                currentCoroutineContext().ensureActive()
+                if (pos >= windowBytes) {
+                    pos = 0L
+                    ch.position(0L)
+                    if (!cfg.ramCache) {
+                        dropCache(raf.fd, 0L, 0L)
+                    }
+                }
+                bb.clear()
+                bb.putLong(0, totalWritten)
+                while (bb.hasRemaining()) ch.write(bb)
+                totalWritten += BLOCK
+                pos += BLOCK
+
+                val now = System.nanoTime()
+                if (now - lastT >= TICK_NS) {
+                    val bps = (totalWritten - lastB) / ((now - lastT) / 1e9)
+                    if (bps > peakBps) peakBps = bps
+                    if (now - t0 > 1_000_000_000L && bps < minBps) {
+                        minBps = bps
+                    }
+                    val frac = ((now - t0).toFloat() / durationNs).coerceIn(0f, 1f)
+                    emit(BenchEvent.Tick(TestType.SUSTAINED_WRITE, frac, bps, 0.0))
+                    lastT = now
+                    lastB = totalWritten
+                }
+            }
+
+            if (!cfg.ramCache) {
+                emit(BenchEvent.Stage(TestType.SUSTAINED_WRITE, Phase.SYNCING))
+                raf.fd.sync()
+                dropCache(raf.fd, 0L, 0L)
+            }
+
+            val secs = ((System.nanoTime() - t0) / 1e9).coerceAtLeast(1e-6)
+            val avgBps = totalWritten / secs
+            val resolvedMin = if (minBps == Double.MAX_VALUE) avgBps else minOf(avgBps, minBps)
+            Stat(
+                bytesPerSec = avgBps,
+                peakBytesPerSec = maxOf(avgBps, peakBps),
+                minBytesPerSec = resolvedMin,
+            )
+        }
+    }
+
+    private suspend fun ramTest(emit: (BenchEvent) -> Unit): Stat {
+        val durationNs = 4_000_000_000L
+        val src = allocateRandomDirectBuffer(RAM_BUF_BYTES)
+        val dst = ByteBuffer.allocateDirect(RAM_BUF_BYTES)
+        var bytesTransferred = 0L
+        val t0 = System.nanoTime()
+        var lastT = t0
+        var lastB = 0L
+        var peakBps = 0.0
+
+        while (System.nanoTime() - t0 < durationNs) {
+            currentCoroutineContext().ensureActive()
+            src.clear()
+            dst.clear()
+            dst.put(src)
+            // Touch strided words so JIT cannot optimize away memory reads
+            val check = dst.getLong(0) xor dst.getLong(RAM_BUF_BYTES / 2)
+            if (check == Long.MIN_VALUE) {
+                src.putLong(0, check)
+            }
+            bytesTransferred += RAM_BUF_BYTES.toLong()
+
+            val now = System.nanoTime()
+            if (now - lastT >= TICK_NS) {
+                val bps = (bytesTransferred - lastB) / ((now - lastT) / 1e9)
+                if (bps > peakBps) peakBps = bps
+                val frac = ((now - t0).toFloat() / durationNs).coerceIn(0f, 1f)
+                emit(BenchEvent.Tick(TestType.RAM_TEST, frac, bps, 0.0))
+                lastT = now
+                lastB = bytesTransferred
+            }
+        }
+
+        val secs = ((System.nanoTime() - t0) / 1e9).coerceAtLeast(1e-6)
+        val avgBps = bytesTransferred / secs
+        return Stat(
+            bytesPerSec = avgBps,
+            peakBytesPerSec = maxOf(avgBps, peakBps),
+        )
     }
 }

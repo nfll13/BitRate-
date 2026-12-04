@@ -21,7 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -29,8 +31,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,6 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun StorageScreen(vm: MainViewModel) {
@@ -45,8 +51,18 @@ fun StorageScreen(vm: MainViewModel) {
     val ctx = LocalContext.current
     var refreshTick by remember { mutableIntStateOf(0) }
 
-    val items = remember(refreshTick) { vm.volumes().map { it to spaceOf(it.dir) } }
-    val mem = remember(refreshTick) { memoryInfo(ctx) }
+    var items by remember { mutableStateOf<List<Pair<Vol, SpaceInfo>>>(emptyList()) }
+    var mem by remember { mutableStateOf<RamSwapInfo?>(null) }
+
+    LaunchedEffect(refreshTick) {
+        val loaded = withContext(Dispatchers.IO) {
+            vm.refreshVolumes()
+            val vols = listVolumes(ctx)
+            vols.map { it to spaceOf(it.dir) } to memoryInfo(ctx)
+        }
+        items = loaded.first
+        mem = loaded.second
+    }
 
     Column(
         Modifier
@@ -65,11 +81,23 @@ fun StorageScreen(vm: MainViewModel) {
         }
 
         items.forEach { (vol, sp) ->
-            SectionCard(vol.label(strings), Icons.Rounded.Storage) {
+            val icon = when (vol.kind) {
+                VolKind.INTERNAL, VolKind.EXTERNAL -> Icons.Rounded.PhoneAndroid
+                VolKind.SD_CARD -> Icons.Rounded.SdCard
+                VolKind.USB_DRIVE -> Icons.Rounded.Usb
+                VolKind.EXTERNAL_SSD, VolKind.EXTERNAL_HDD -> Icons.Rounded.Storage
+            }
+            SectionCard(vol.label(strings), icon) {
                 ProgressBarRow(sp.usedFraction)
                 InfoLine(strings.total, fmtBytes(sp.total))
                 InfoLine(strings.used, "${fmtBytes(sp.used)} (${(sp.usedFraction * 100).toInt()}%)")
                 InfoLine(strings.available, fmtBytes(sp.free))
+                if (!vol.systemDescription.isNullOrBlank()) {
+                    InfoLine(strings.volumeDescLabel, vol.systemDescription)
+                }
+                if (!vol.fsType.isNullOrBlank()) {
+                    InfoLine(strings.filesystemLabel, vol.fsType.uppercase())
+                }
                 Text(
                     vol.dir.absolutePath,
                     style = MaterialTheme.typography.labelSmall,
@@ -78,26 +106,27 @@ fun StorageScreen(vm: MainViewModel) {
             }
         }
 
-        // RAM & Swap / ZRAM section
-        SectionCard(strings.memoryRamSwap, Icons.Rounded.Memory) {
-            FieldLabel(strings.physicalRam)
-            ProgressBarRow(mem.ramUsedFraction)
-            InfoLine(strings.total, fmtBytes(mem.ramTotal))
-            InfoLine(strings.used, "${fmtBytes(mem.ramUsed)} (${(mem.ramUsedFraction * 100).toInt()}%)")
-            InfoLine(strings.available, fmtBytes(mem.ramAvail))
-            if (mem.pageCache > 0L) {
-                InfoLine(strings.pageCacheLabel, fmtBytes(mem.pageCache))
-            }
+        mem?.let { m ->
+            SectionCard(strings.memoryRamSwap, Icons.Rounded.Memory) {
+                FieldLabel(strings.physicalRam)
+                ProgressBarRow(m.ramUsedFraction)
+                InfoLine(strings.total, fmtBytes(m.ramTotal))
+                InfoLine(strings.used, "${fmtBytes(m.ramUsed)} (${(m.ramUsedFraction * 100).toInt()}%)")
+                InfoLine(strings.available, fmtBytes(m.ramAvail))
+                if (m.pageCache > 0L) {
+                    InfoLine(strings.pageCacheLabel, fmtBytes(m.pageCache))
+                }
 
-            Spacer(Modifier.height(4.dp))
-            FieldLabel(strings.swapZram)
-            if (mem.swapTotal > 0L) {
-                ProgressBarRow(mem.swapUsedFraction)
-                InfoLine(strings.total, fmtBytes(mem.swapTotal))
-                InfoLine(strings.used, "${fmtBytes(mem.swapUsed)} (${(mem.swapUsedFraction * 100).toInt()}%)")
-                InfoLine(strings.available, fmtBytes(mem.swapFree))
-            } else {
-                InfoLine(strings.swapZram, strings.swapUnavailable)
+                Spacer(Modifier.height(4.dp))
+                FieldLabel(strings.swapZram)
+                if (m.swapTotal > 0L) {
+                    ProgressBarRow(m.swapUsedFraction)
+                    InfoLine(strings.total, fmtBytes(m.swapTotal))
+                    InfoLine(strings.used, "${fmtBytes(m.swapUsed)} (${(m.swapUsedFraction * 100).toInt()}%)")
+                    InfoLine(strings.available, fmtBytes(m.swapFree))
+                } else {
+                    InfoLine(strings.swapZram, strings.swapUnavailable)
+                }
             }
         }
 

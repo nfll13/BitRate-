@@ -12,10 +12,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.withContext
 
 data class UiState(
-    val selected: Set<TestType> = TestType.entries.toSet(),
+    val selected: Set<TestType> = defaultSelectedTests,
     val running: Boolean = false,
     val currentTest: TestType? = null,
     val phase: Phase = Phase.IDLE,
@@ -25,6 +25,7 @@ data class UiState(
     val chart: List<Float> = emptyList(),
     val results: Map<TestType, Stat> = emptyMap(),
     val lastVolumeKind: VolKind = VolKind.INTERNAL,
+    val lastVolumeLabel: String = "",
     val message: String? = null,
 )
 
@@ -32,11 +33,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsStore = SettingsStore(app)
     private val historyStore = HistoryStore(app)
 
-    private val _settings = MutableStateFlow(settingsStore.load())
+    private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
-    private val _history = MutableStateFlow(historyStore.load())
+    private val _history = MutableStateFlow<List<TestResult>>(emptyList())
     val history: StateFlow<List<TestResult>> = _history.asStateFlow()
+
+    private val _volumes = MutableStateFlow<List<Vol>>(listOf(Vol(VolKind.INTERNAL, app.filesDir)))
+    val volumes: StateFlow<List<Vol>> = _volumes.asStateFlow()
 
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -50,24 +54,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            listVolumes(getApplication()).forEach {
-                File(it.dir, BenchmarkEngine.SEQ_NAME).delete()
-                File(it.dir, BenchmarkEngine.RAND_NAME).delete()
+            val loadedSettings = settingsStore.load()
+            val loadedHistory = historyStore.load()
+            val detectedVols = listVolumes(getApplication())
+            _settings.value = loadedSettings
+            _history.value = loadedHistory
+            if (detectedVols.isNotEmpty()) {
+                _volumes.value = detectedVols
+            }
+            cleanupOrphanTempFiles(getApplication())
+        }
+    }
+
+    fun refreshVolumes() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val detected = listVolumes(getApplication())
+            if (detected.isNotEmpty()) {
+                _volumes.value = detected
             }
         }
     }
 
-    fun volumes(): List<Vol> = listVolumes(getApplication())
-
-    fun currentVolume(): Vol {
-        val all = volumes()
-        return all.firstOrNull { it.dir.absolutePath == _settings.value.volumePath } ?: all.first()
+    fun currentVolume(vols: List<Vol> = _volumes.value): Vol {
+        val path = _settings.value.volumePath
+        return vols.firstOrNull { it.dir.absolutePath == path } ?: vols.first()
     }
 
     fun updateSettings(block: (AppSettings) -> AppSettings) {
         val n = block(_settings.value)
         _settings.value = n
-        settingsStore.save(n)
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsStore.save(n)
+        }
     }
 
     fun applyPreset(preset: BenchPreset) {
@@ -77,8 +95,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 seqSizeMb = preset.seqMb,
                 randFileMb = preset.randMb,
                 randSeconds = preset.randSec,
+                sustainedSeconds = preset.sustainedSec,
                 threads = preset.threads,
-                syncWrites = preset.sync,
+                ramCache = preset.ramCache,
             )
         }
     }
@@ -112,6 +131,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val s = _settings.value
         val vol = currentVolume()
+        val volLabel = vol.label(str)
         val tests = TestType.entries.filter { it in cur.selected }
         val cfg = BenchConfig(
             dir = vol.dir,
@@ -119,8 +139,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             seqSizeMb = s.seqSizeMb,
             randFileMb = s.randFileMb,
             randSeconds = s.randSeconds,
+            sustainedSeconds = s.sustainedSeconds,
             threads = s.threads,
-            syncWrites = s.syncWrites,
+            ramCache = s.ramCache,
         )
         _ui.update {
             it.copy(
@@ -133,6 +154,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 chart = emptyList(),
                 results = emptyMap(),
                 lastVolumeKind = vol.kind,
+                lastVolumeLabel = volLabel,
                 message = null,
             )
         }
@@ -140,16 +162,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val res = BenchmarkEngine.run(cfg) { ev -> onEvent(ev, tests) }
                 val latestStr = strings()
+                val latestVolLabel = vol.label(latestStr)
                 _ui.update {
                     it.copy(
                         running = false,
                         phase = Phase.IDLE,
                         progress = 1f,
                         results = res,
+                        lastVolumeLabel = latestVolLabel,
                         message = latestStr.msgTestSaved,
                     )
                 }
-                saveHistory(res, vol.label(latestStr), s)
+                saveHistory(res, latestVolLabel, s)
             } catch (e: CancellationException) {
                 _ui.update {
                     it.copy(running = false, phase = Phase.IDLE, progress = 0f, message = strings().msgTestStopped)
@@ -190,13 +214,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 is BenchEvent.Tick -> {
                     val idx = tests.indexOf(ev.test).coerceAtLeast(0)
+                    val nextChart = if (st.chart.size >= 120) {
+                        st.chart.drop(1) + ev.bytesPerSec.toFloat()
+                    } else {
+                        st.chart + ev.bytesPerSec.toFloat()
+                    }
                     st.copy(
                         currentTest = ev.test,
                         phase = Phase.RUNNING,
                         progress = (idx + ev.fraction.coerceIn(0f, 1f)) / tests.size,
                         liveBytesPerSec = ev.bytesPerSec,
                         liveIops = ev.iops,
-                        chart = (st.chart + ev.bytesPerSec.toFloat()).takeLast(240),
+                        chart = nextChart,
                     )
                 }
                 is BenchEvent.Done -> {
@@ -223,23 +252,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             seqSizeMb = s.seqSizeMb,
             randFileMb = s.randFileMb,
             randSeconds = s.randSeconds,
+            sustainedSeconds = s.sustainedSeconds,
             threads = s.threads,
-            syncWrites = s.syncWrites,
+            ramCache = s.ramCache,
             stats = res,
         )
         val list = (listOf(r) + _history.value).take(100)
         _history.value = list
-        historyStore.save(list)
+        viewModelScope.launch(Dispatchers.IO) {
+            historyStore.save(list)
+        }
     }
 
     fun deleteHistory(id: Long) {
         val list = _history.value.filterNot { it.id == id }
         _history.value = list
-        historyStore.save(list)
+        viewModelScope.launch(Dispatchers.IO) {
+            historyStore.save(list)
+        }
     }
 
     fun clearHistory() {
         _history.value = emptyList()
-        historyStore.save(emptyList())
+        viewModelScope.launch(Dispatchers.IO) {
+            historyStore.save(emptyList())
+        }
+    }
+
+    fun exportHistoryJson(): String = HistoryStore.exportJson(_history.value, pretty = true)
+
+    fun exportHistoryCsv(): String = HistoryStore.exportCsv(_history.value)
+
+    suspend fun importHistoryJson(raw: String): Int = withContext(Dispatchers.IO) {
+        val parsed = HistoryStore.parseJsonArray(raw)
+        if (parsed.isEmpty()) return@withContext 0
+        val existingIds = _history.value.mapTo(HashSet()) { it.id }
+        val added = parsed.filter { it.id !in existingIds && it.stats.isNotEmpty() }
+        if (added.isEmpty()) return@withContext 0
+        val merged = (added + _history.value)
+            .sortedByDescending { it.timestamp }
+            .take(100)
+        _history.value = merged
+        historyStore.save(merged)
+        added.size
     }
 }

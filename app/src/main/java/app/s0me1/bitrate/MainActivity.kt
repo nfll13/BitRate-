@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,6 +68,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val appCtx = applicationContext
+        Thread { cleanupOrphanTempFiles(appCtx) }.apply {
+            isDaemon = true
+            start()
+        }
         setContent { BitRateApp() }
     }
 }
@@ -101,30 +107,33 @@ fun BitRateApp() {
             var screen by rememberSaveable { mutableStateOf(Screen.MAIN) }
             var tab by rememberSaveable { mutableStateOf(MainTab.TEST) }
 
-            // State gestur AOSP Predictive Back
+            val canPredictiveBack = screen != Screen.MAIN || tab != MainTab.TEST
+
             var rawBackProgress by remember { mutableFloatStateOf(0f) }
             var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
             var isGesturing by remember { mutableStateOf(false) }
 
             val smoothProgress by animateFloatAsState(
                 targetValue = rawBackProgress,
-                animationSpec = spring(stiffness = 700f, dampingRatio = 0.85f),
+                animationSpec = spring(stiffness = 650f, dampingRatio = 0.85f),
                 label = "predictiveBackProgress",
             )
 
-            PredictiveBackHandler(enabled = screen != Screen.MAIN) { progress ->
+            PredictiveBackHandler(enabled = canPredictiveBack) { progress ->
                 isGesturing = true
                 try {
                     progress.collect { event ->
                         rawBackProgress = event.progress
                         swipeEdge = event.swipeEdge
                     }
-                    // Gestur selesai -> kembali ke MainScreen
                     rawBackProgress = 0f
                     isGesturing = false
-                    screen = Screen.MAIN
+                    if (screen != Screen.MAIN) {
+                        screen = Screen.MAIN
+                    } else if (tab != MainTab.TEST) {
+                        tab = MainTab.TEST
+                    }
                 } catch (e: CancellationException) {
-                    // Gestur dibatalkan -> kembalikan layar penuh
                     rawBackProgress = 0f
                     isGesturing = false
                     throw e
@@ -139,39 +148,41 @@ fun BitRateApp() {
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
             ) {
-                if (activeProgress > 0.001f && screen != Screen.MAIN) {
-                    // Lapisan bawah (MainScreen) muncul perlahan saat menggeser back gestur
-                    val bgScale = 0.94f + (activeProgress * 0.06f)
+                if (activeProgress > 0.001f && canPredictiveBack) {
+                    val targetTab = if (screen != Screen.MAIN) tab else MainTab.TEST
+                    val bgScale = 0.92f + (activeProgress * 0.08f)
+                    val dir = if (swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                    val bgShiftPx = with(density) { 24.dp.toPx() }
+
                     Box(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
                                 scaleX = bgScale
                                 scaleY = bgScale
-                                alpha = 0.65f + (activeProgress * 0.35f)
+                                translationX = -dir * (1f - activeProgress) * bgShiftPx
+                                alpha = 0.55f + (activeProgress * 0.45f)
                             }
                     ) {
                         MainScreen(
                             vm = vm,
-                            tab = tab,
+                            tab = targetTab,
                             onTabChange = { tab = it },
                             onSettings = { screen = Screen.SETTINGS },
                             onAbout = { screen = Screen.ABOUT },
                         )
                     }
 
-                    // Scrim gelap tipis di antara dua lapisan
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.25f * (1f - activeProgress)))
+                            .background(Color.Black.copy(alpha = 0.35f * (1f - activeProgress)))
                     )
 
-                    // Lapisan atas (Settings / About) mengecil & bergeser mengikuti jari
-                    val fgScale = 1f - (activeProgress * 0.11f)
-                    val maxShiftPx = with(density) { 42.dp.toPx() }
-                    val dir = if (swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-                    val cornerRadius = (activeProgress * 28f).dp
+                    val fgScale = 1f - (activeProgress * 0.14f)
+                    val maxShiftPx = with(density) { 56.dp.toPx() }
+                    val cornerRadius = (activeProgress * 32f).dp
+                    val cardShape = RoundedCornerShape(cornerRadius)
 
                     Box(
                         Modifier
@@ -180,15 +191,23 @@ fun BitRateApp() {
                                 scaleX = fgScale
                                 scaleY = fgScale
                                 translationX = dir * activeProgress * maxShiftPx
-                                shape = RoundedCornerShape(cornerRadius)
+                                shape = cardShape
                                 clip = true
                             }
-                            .shadow(16.dp, RoundedCornerShape(cornerRadius))
+                            .shadow(20.dp, cardShape)
+                            .clip(cardShape)
+                            .background(MaterialTheme.colorScheme.background)
                     ) {
                         when (screen) {
                             Screen.SETTINGS -> SettingsScreen(vm = vm, onBack = { screen = Screen.MAIN })
                             Screen.ABOUT -> AboutScreen(onBack = { screen = Screen.MAIN })
-                            Screen.MAIN -> Unit
+                            Screen.MAIN -> MainScreen(
+                                vm = vm,
+                                tab = tab,
+                                onTabChange = { tab = it },
+                                onSettings = { screen = Screen.SETTINGS },
+                                onAbout = { screen = Screen.ABOUT },
+                            )
                         }
                     }
                 } else {

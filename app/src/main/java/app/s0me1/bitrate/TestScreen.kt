@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
@@ -49,7 +50,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,9 +67,10 @@ import androidx.compose.ui.unit.dp
 fun TestScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     val ui by vm.ui.collectAsState()
     val s by vm.settings.collectAsState()
+    val vols by vm.volumes.collectAsState()
     val strings = LocalStrings.current
     val ctx = LocalContext.current
-    val currentVol = remember(s.volumePath) { vm.currentVolume() }
+    val currentVol = vm.currentVolume(vols)
     val volLabel = currentVol.label(strings)
 
     Column(
@@ -131,8 +132,9 @@ fun TestScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                     val isSelected = s.seqSizeMb == preset.seqMb &&
                         s.randFileMb == preset.randMb &&
                         s.randSeconds == preset.randSec &&
+                        s.sustainedSeconds == preset.sustainedSec &&
                         s.threads == preset.threads &&
-                        s.syncWrites == preset.sync
+                        s.ramCache == preset.ramCache
                     FilterChip(
                         selected = isSelected,
                         onClick = { vm.applyPreset(preset) },
@@ -140,11 +142,21 @@ fun TestScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                         label = { Text(strings.presetLabel(preset)) },
                     )
                 }
+                FilterChip(
+                    selected = s.ramCache,
+                    onClick = { vm.updateSettings { it.copy(ramCache = !it.ramCache) } },
+                    enabled = !ui.running,
+                    label = { Text(if (s.ramCache) strings.ramCacheOnShort else strings.ramCacheOffShort) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize))
+                    },
+                )
             }
 
-            val sync = if (s.syncWrites) strings.syncWriteShort else strings.bufferWriteShort
+            val cacheMode = if (s.ramCache) strings.ramCacheOnShort else strings.ramCacheOffShort
             Text(
-                "$volLabel • seq ${fmtMb(s.seqSizeMb)} • 4K ${fmtMb(s.randFileMb)}, ${s.randSeconds} ${strings.secShort} • ${s.threads} ${strings.threadWord} • $sync",
+                "$volLabel • seq ${fmtMb(s.seqSizeMb)} • 4K ${fmtMb(s.randFileMb)}, ${s.randSeconds}${strings.secShort} • " +
+                    "stress ${s.sustainedSeconds}${strings.secShort} • ${s.threads} ${strings.threadWord} • $cacheMode",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -163,9 +175,13 @@ fun TestScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             ResultCard(TestType.RAND_READ, ui.results[TestType.RAND_READ], ui.running && ui.currentTest == TestType.RAND_READ, s.unit, strings, Modifier.weight(1f))
             ResultCard(TestType.RAND_WRITE, ui.results[TestType.RAND_WRITE], ui.running && ui.currentTest == TestType.RAND_WRITE, s.unit, strings, Modifier.weight(1f))
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ResultCard(TestType.SUSTAINED_WRITE, ui.results[TestType.SUSTAINED_WRITE], ui.running && ui.currentTest == TestType.SUSTAINED_WRITE, s.unit, strings, Modifier.weight(1f))
+            ResultCard(TestType.RAM_TEST, ui.results[TestType.RAM_TEST], ui.running && ui.currentTest == TestType.RAM_TEST, s.unit, strings, Modifier.weight(1f))
+        }
 
         if (!ui.running && ui.results.isNotEmpty()) {
-            val lastVolName = Vol(ui.lastVolumeKind, currentVol.dir).label(strings)
+            val lastVolName = ui.lastVolumeLabel.ifEmpty { Vol(ui.lastVolumeKind, currentVol.dir).label(strings) }
             val shareBody = buildShareText(vm.deviceName, lastVolName, ui.results, s.unit, strings)
             Row(
                 Modifier.fillMaxWidth(),
@@ -353,10 +369,15 @@ private fun ResultCard(
                     )
                 }
                 Text(
-                    if (test.isRandom) {
-                        "${fmtIops(stat.iops)} IOPS\n${strings.latencyLabel(fmtLatency(stat.latencyUs))}"
-                    } else {
-                        "${strings.blockRandomInfo}\n${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
+                    when {
+                        test.isRandom -> "${fmtIops(stat.iops)} IOPS
+${strings.latencyLabel(fmtLatency(stat.latencyUs))}"
+                        test == TestType.SUSTAINED_WRITE -> "${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}
+${strings.stabilityLabel(speedInline(stat.minBytesPerSec, unit))}"
+                        test == TestType.RAM_TEST -> "${strings.ramBufferInfo}
+${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
+                        else -> "${strings.blockRandomInfo}
+${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -387,12 +408,22 @@ fun SpeedChart(values: List<Float>, color: Color, modifier: Modifier = Modifier)
         val line = Path()
         val fill = Path()
         fill.moveTo(0f, size.height)
-        values.forEachIndexed { i, v ->
+
+        var prevX = 0f
+        var prevY = size.height - (values[0] / max) * size.height
+        line.moveTo(prevX, prevY)
+        fill.lineTo(prevX, prevY)
+
+        for (i in 1 until values.size) {
             val x = i * stepX
-            val y = size.height - (v / max) * size.height
-            if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
-            fill.lineTo(x, y)
+            val y = size.height - (values[i] / max) * size.height
+            val midX = (prevX + x) * 0.5f
+            line.cubicTo(midX, prevY, midX, y, x, y)
+            fill.cubicTo(midX, prevY, midX, y, x, y)
+            prevX = x
+            prevY = y
         }
+
         fill.lineTo((values.size - 1) * stepX, size.height)
         fill.close()
         drawPath(

@@ -2,17 +2,44 @@ package app.s0me1.bitrate
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.storage.StorageManager
 import java.io.File
 
-enum class VolKind { INTERNAL, SD_USB, EXTERNAL }
+enum class VolKind {
+    INTERNAL,
+    EXTERNAL,
+    SD_CARD,
+    USB_DRIVE,
+    EXTERNAL_SSD,
+    EXTERNAL_HDD,
+}
 
-data class Vol(val kind: VolKind, val dir: File) {
-    fun label(strings: AppStrings): String = when (kind) {
-        VolKind.INTERNAL -> strings.internalStorage
-        VolKind.SD_USB -> strings.externalSdUsb
-        VolKind.EXTERNAL -> strings.externalStorage
+data class Vol(
+    val kind: VolKind,
+    val dir: File,
+    val systemDescription: String? = null,
+    val fsType: String? = null,
+) {
+    fun label(strings: AppStrings): String {
+        val base = when (kind) {
+            VolKind.INTERNAL -> strings.internalStorage
+            VolKind.EXTERNAL -> strings.externalStorage
+            VolKind.SD_CARD -> strings.sdCardStorage
+            VolKind.USB_DRIVE -> strings.usbDriveStorage
+            VolKind.EXTERNAL_SSD -> strings.externalSsdStorage
+            VolKind.EXTERNAL_HDD -> strings.externalHddStorage
+        }
+        val desc = systemDescription?.trim()
+        return if (!desc.isNullOrEmpty() && kind != VolKind.INTERNAL && kind != VolKind.EXTERNAL &&
+            !desc.equals(base, ignoreCase = true)
+        ) {
+            "$base ($desc)"
+        } else {
+            base
+        }
     }
 }
 
@@ -22,23 +49,150 @@ data class SpaceInfo(val total: Long, val free: Long) {
         get() = if (total <= 0L) 0f else (used.toFloat() / total).coerceIn(0f, 1f)
 }
 
-/** Daftar lokasi tes: internal + media eksternal (kartu SD / USB) bila terpasang. */
+private data class MountEntry(val mountPoint: String, val fsType: String, val device: String)
+
+private fun readMounts(): List<MountEntry> {
+    val mounts = mutableListOf<MountEntry>()
+    try {
+        val f = File("/proc/mounts")
+        if (f.canRead()) {
+            f.forEachLine { line ->
+                val parts = line.split(" ")
+                if (parts.size >= 3) {
+                    mounts += MountEntry(
+                        device = parts[0],
+                        mountPoint = parts[1],
+                        fsType = parts[2],
+                    )
+                }
+            }
+        }
+    } catch (_: Exception) {
+    }
+    return mounts.sortedByDescending { it.mountPoint.length }
+}
+
+private fun findFsType(path: String, mounts: List<MountEntry>): String? {
+    val m = mounts.firstOrNull { path == it.mountPoint || path.startsWith(it.mountPoint + "/") }
+    return m?.fsType
+}
+
+private fun classifyExternalKind(
+    path: String,
+    desc: String?,
+    removable: Boolean,
+    mounts: List<MountEntry>,
+): VolKind {
+    val combined = "${desc.orEmpty()} $path".lowercase()
+    val mountDev = mounts.firstOrNull { path == it.mountPoint || path.startsWith(it.mountPoint + "/") }?.device?.lowercase().orEmpty()
+    return when {
+        "ssd" in combined || "nvme" in combined || "nvme" in mountDev -> VolKind.EXTERNAL_SSD
+        "hdd" in combined || "hard disk" in combined -> VolKind.EXTERNAL_HDD
+        "usb" in combined || "flash" in combined || "otg" in combined || "mass storage" in combined || "usb" in mountDev -> VolKind.USB_DRIVE
+        removable || "sd" in combined || "mmcblk" in mountDev -> VolKind.SD_CARD
+        else -> VolKind.EXTERNAL
+    }
+}
+
+/** Daftar lokasi tes lengkap: internal privat, penyimpanan bersama eksternal, kartu SD, USB, SSD/HDD eksternal. */
 fun listVolumes(ctx: Context): List<Vol> {
-    val list = mutableListOf(Vol(VolKind.INTERNAL, ctx.filesDir))
+    val mounts = readMounts()
+    val sm = ctx.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+    val storageVols = try {
+        sm?.storageVolumes.orEmpty()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    val internalDir = ctx.filesDir
+    if (!internalDir.exists()) internalDir.mkdirs()
+
+    val list = mutableListOf(
+        Vol(
+            kind = VolKind.INTERNAL,
+            dir = internalDir,
+            systemDescription = null,
+            fsType = findFsType(internalDir.absolutePath, mounts),
+        )
+    )
+
+    val seenPaths = HashSet<String>().apply { add(internalDir.absolutePath) }
+
     try {
         ctx.getExternalFilesDirs(null).forEachIndexed { i, f ->
-            if (i == 0 || f == null) return@forEachIndexed
-            if (Environment.getExternalStorageState(f) != Environment.MEDIA_MOUNTED) return@forEachIndexed
-            val removable = try {
+            if (f == null) return@forEachIndexed
+            val state = try {
+                Environment.getExternalStorageState(f)
+            } catch (_: Exception) {
+                Environment.MEDIA_UNKNOWN
+            }
+            if (state != Environment.MEDIA_MOUNTED) return@forEachIndexed
+            if (!f.exists()) f.mkdirs()
+            val abs = f.absolutePath
+            if (!seenPaths.add(abs)) return@forEachIndexed
+
+            val matchedSv = storageVols.firstOrNull { sv ->
+                val svDir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    sv.directory?.absolutePath
+                } else {
+                    null
+                }
+                val uuid = sv.uuid
+                (svDir != null && (abs == svDir || abs.startsWith("$svDir/"))) ||
+                    (!uuid.isNullOrBlank() && uuid in abs) ||
+                    (i == 0 && sv.isPrimary)
+            }
+
+            val desc = try {
+                matchedSv?.getDescription(ctx)
+            } catch (_: Exception) {
+                null
+            }
+            val removable = matchedSv?.isRemovable ?: try {
                 Environment.isExternalStorageRemovable(f)
             } catch (_: Exception) {
-                true
+                i > 0
             }
-            list += Vol(if (removable) VolKind.SD_USB else VolKind.EXTERNAL, f)
+
+            val kind = if (i == 0 && !removable) {
+                VolKind.EXTERNAL
+            } else {
+                classifyExternalKind(abs, desc, removable, mounts)
+            }
+
+            list += Vol(
+                kind = kind,
+                dir = f,
+                systemDescription = desc,
+                fsType = findFsType(abs, mounts),
+            )
         }
     } catch (_: Exception) {
     }
     return list
+}
+
+/** Menghapus file sementara sisa benchmark jika sebelumnya aplikasi terhenti paksa / force close. */
+fun cleanupOrphanTempFiles(ctx: Context) {
+    val dirs = LinkedHashSet<File>()
+    dirs += ctx.filesDir
+    try {
+        ctx.getExternalFilesDirs(null).filterNotNull().forEach { dirs += it }
+    } catch (_: Exception) {
+    }
+    dirs.forEach { dir ->
+        try {
+            File(dir, BenchmarkEngine.SEQ_NAME).delete()
+            File(dir, BenchmarkEngine.RAND_NAME).delete()
+            File(dir, BenchmarkEngine.SUSTAINED_NAME).delete()
+            dir.listFiles()?.forEach { child ->
+                if (child.isFile && child.name.startsWith("bitrate_") && child.name.endsWith(".tmp")) {
+                    child.delete()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
 }
 
 fun spaceOf(dir: File): SpaceInfo = try {
