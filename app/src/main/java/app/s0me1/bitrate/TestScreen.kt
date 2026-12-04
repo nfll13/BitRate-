@@ -378,14 +378,10 @@ private fun ResultCard(
                 }
                 Text(
                     when {
-                        test.isRandom -> "${fmtIops(stat.iops)} IOPS
-${strings.latencyLabel(fmtLatency(stat.latencyUs))}"
-                        test == TestType.SUSTAINED_WRITE -> "${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}
-${strings.stabilityLabel(speedInline(stat.minBytesPerSec, unit))}"
-                        test == TestType.RAM_TEST -> "${strings.ramBufferInfo}
-${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
-                        else -> "${strings.blockRandomInfo}
-${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
+                        test.isRandom -> "${fmtIops(stat.iops)} IOPS\n${strings.latencyLabel(fmtLatency(stat.latencyUs))}"
+                        test == TestType.SUSTAINED_WRITE -> "${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}\n${strings.stabilityLabel(speedInline(stat.minBytesPerSec, unit))}"
+                        test == TestType.RAM_TEST -> "${strings.ramBufferInfo}\n${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
+                        else -> "${strings.blockRandomInfo}\n${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
