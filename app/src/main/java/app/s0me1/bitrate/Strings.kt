@@ -265,10 +265,8 @@ val IndonesianStrings = AppStrings(
     ramCacheOnShort = "Cache ON",
     ramCacheOffShort = "Cache OFF (Murni)",
     changeInSettings = "Ubah di Pengaturan",
-    testingStatus = "Sedang diuji
- ",
-    notTestedStatus = "Belum diuji
- ",
+    testingStatus = "Sedang diuji\n ",
+    notTestedStatus = "Belum diuji\n ",
     latencyLabel = { "Latensi $it" },
     peakLabel = { "Puncak $it" },
     stabilityLabel = { "Terendah $it" },
@@ -451,10 +449,8 @@ val EnglishStrings = AppStrings(
     ramCacheOnShort = "Cache ON",
     ramCacheOffShort = "Cache OFF (Pure)",
     changeInSettings = "Configure in Settings",
-    testingStatus = "Testing…
- ",
-    notTestedStatus = "Not tested
- ",
+    testingStatus = "Testing…\n ",
+    notTestedStatus = "Not tested\n ",
     latencyLabel = { "Latency $it" },
     peakLabel = { "Peak $it" },
     stabilityLabel = { "Min $it" },
@@ -637,10 +633,8 @@ val ChineseStrings = AppStrings(
     ramCacheOnShort = "缓存开",
     ramCacheOffShort = "缓存关(纯存储)",
     changeInSettings = "前往设置调整",
-    testingStatus = "测试中…
- ",
-    notTestedStatus = "未测试
- ",
+    testingStatus = "测试中…\n ",
+    notTestedStatus = "未测试\n ",
     latencyLabel = { "延迟 $it" },
     peakLabel = { "峰值 $it" },
     stabilityLabel = { "最低 $it" },
@@ -823,10 +817,8 @@ val RussianStrings = AppStrings(
     ramCacheOnShort = "Кэш ВКЛ",
     ramCacheOffShort = "Кэш ВЫКЛ",
     changeInSettings = "Изменить в настройках",
-    testingStatus = "Тестирование…
- ",
-    notTestedStatus = "Не проверено
- ",
+    testingStatus = "Тестирование…\n ",
+    notTestedStatus = "Не проверено\n ",
     latencyLabel = { "Задержка $it" },
     peakLabel = { "Пик $it" },
     stabilityLabel = { "Мин. $it" },
@@ -1009,10 +1001,8 @@ val JavaneseStrings = AppStrings(
     ramCacheOnShort = "Cache ON",
     ramCacheOffShort = "Cache OFF (Murni)",
     changeInSettings = "Ganti ing Setelan",
-    testingStatus = "Lagi diuji…
- ",
-    notTestedStatus = "Durung diuji
- ",
+    testingStatus = "Lagi diuji…\n ",
+    notTestedStatus = "Durung diuji\n ",
     latencyLabel = { "Latensi $it" },
     peakLabel = { "Puncak $it" },
     stabilityLabel = { "Paling endhek $it" },
