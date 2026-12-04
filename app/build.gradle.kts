@@ -12,8 +12,8 @@ android {
         applicationId = "app.s0me1.bitrate"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.0-HotFix"
+        versionCode = 3
+        versionName = "1.1.0"
     }
 
     buildTypes {
@@ -46,5 +46,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.3")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
