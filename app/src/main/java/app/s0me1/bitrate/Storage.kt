@@ -22,7 +22,21 @@ data class Vol(
     val dir: File,
     val systemDescription: String? = null,
     val fsType: String? = null,
+    val writable: Boolean = true,
 ) {
+    val id: String
+        get() = "${kind.name}:${dir.absolutePath}"
+
+    fun matchesPath(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        if (dir.absolutePath == path) return true
+        return try {
+            dir.canonicalPath == File(path).canonicalPath
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun label(strings: AppStrings): String {
         val base = when (kind) {
             VolKind.INTERNAL -> strings.internalStorage
@@ -94,6 +108,34 @@ private fun classifyExternalKind(
     }
 }
 
+private fun normalizeDir(file: File): File {
+    if (!file.exists()) {
+        try {
+            file.mkdirs()
+        } catch (_: Exception) {
+        }
+    }
+    return try {
+        file.canonicalFile
+    } catch (_: Exception) {
+        file.absoluteFile
+    }
+}
+
+private fun checkDirectoryWritable(dir: File): Boolean {
+    return try {
+        if (!dir.exists() && !dir.mkdirs()) return false
+        if (dir.canWrite()) return true
+        val probe = File(dir, ".bitrate_probe_${System.nanoTime()}")
+        probe.writeText("1")
+        val ok = probe.exists()
+        probe.delete()
+        ok
+    } catch (_: Exception) {
+        false
+    }
+}
+
 /** Daftar lokasi tes lengkap: internal privat, penyimpanan bersama eksternal, kartu SD, USB, SSD/HDD eksternal. */
 fun listVolumes(ctx: Context): List<Vol> {
     val mounts = readMounts()
@@ -104,8 +146,7 @@ fun listVolumes(ctx: Context): List<Vol> {
         emptyList()
     }
 
-    val internalDir = ctx.filesDir
-    if (!internalDir.exists()) internalDir.mkdirs()
+    val internalDir = normalizeDir(ctx.filesDir)
 
     val list = mutableListOf(
         Vol(
@@ -113,27 +154,31 @@ fun listVolumes(ctx: Context): List<Vol> {
             dir = internalDir,
             systemDescription = null,
             fsType = findFsType(internalDir.absolutePath, mounts),
+            writable = true,
         )
     )
 
     val seenPaths = HashSet<String>().apply { add(internalDir.absolutePath) }
 
     try {
-        ctx.getExternalFilesDirs(null).forEachIndexed { i, f ->
-            if (f == null) return@forEachIndexed
+        ctx.getExternalFilesDirs(null).forEachIndexed { i, rawDir ->
+            if (rawDir == null) return@forEachIndexed
             val state = try {
-                Environment.getExternalStorageState(f)
+                Environment.getExternalStorageState(rawDir)
             } catch (_: Exception) {
                 Environment.MEDIA_UNKNOWN
             }
             if (state != Environment.MEDIA_MOUNTED) return@forEachIndexed
-            if (!f.exists()) f.mkdirs()
+
+            val f = normalizeDir(rawDir)
             val abs = f.absolutePath
             if (!seenPaths.add(abs)) return@forEachIndexed
 
+            val writable = checkDirectoryWritable(f)
+
             val matchedSv = storageVols.firstOrNull { sv ->
                 val svDir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    sv.directory?.absolutePath
+                    sv.directory?.let { normalizeDir(it).absolutePath }
                 } else {
                     null
                 }
@@ -165,6 +210,7 @@ fun listVolumes(ctx: Context): List<Vol> {
                 dir = f,
                 systemDescription = desc,
                 fsType = findFsType(abs, mounts),
+                writable = writable,
             )
         }
     } catch (_: Exception) {

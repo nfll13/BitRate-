@@ -117,18 +117,18 @@ fun AboutScreen(onBack: () -> Unit) {
                 InfoLine(strings.platformLabel, strings.platformValue)
                 InfoLine(strings.builtWithLabel, "Kotlin + Jetpack Compose")
                 InfoLine(strings.designLabel, "Material Design 3 Expressive")
-                Row(
+                Column(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilledTonalButton(
                         onClick = { uri.openUri(GITHUB_URL) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(strings.openGithub) }
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(strings.openGithub, maxLines = 1) }
                     OutlinedButton(
                         onClick = { uri.openUri(TELEGRAM_URL) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(strings.openTelegram) }
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(strings.openTelegram, maxLines = 1) }
                 }
             }
 

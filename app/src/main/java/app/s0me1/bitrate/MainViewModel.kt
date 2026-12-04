@@ -17,16 +17,20 @@ import kotlinx.coroutines.withContext
 data class UiState(
     val selected: Set<TestType> = defaultSelectedTests,
     val running: Boolean = false,
+    val stopping: Boolean = false,
     val currentTest: TestType? = null,
+    val results: Map<TestType, Stat> = emptyMap(),
+    val lastVolumeKind: VolKind = VolKind.INTERNAL,
+    val lastVolumeLabel: String = "",
+    val message: String? = null,
+)
+
+data class LiveBenchState(
     val phase: Phase = Phase.IDLE,
     val progress: Float = 0f,
     val liveBytesPerSec: Double = 0.0,
     val liveIops: Double = 0.0,
     val chart: List<Float> = emptyList(),
-    val results: Map<TestType, Stat> = emptyMap(),
-    val lastVolumeKind: VolKind = VolKind.INTERNAL,
-    val lastVolumeLabel: String = "",
-    val message: String? = null,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -44,6 +48,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
+
+    private val _live = MutableStateFlow(LiveBenchState())
+    val live: StateFlow<LiveBenchState> = _live.asStateFlow()
 
     private var job: Job? = null
 
@@ -75,9 +82,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun currentVolume(vols: List<Vol> = _volumes.value): Vol {
-        val path = _settings.value.volumePath
-        return vols.firstOrNull { it.dir.absolutePath == path } ?: vols.first()
+    fun currentVolume(
+        vols: List<Vol> = _volumes.value,
+        selectedPath: String? = _settings.value.volumePath,
+    ): Vol {
+        if (vols.isEmpty()) return Vol(VolKind.INTERNAL, getApplication<Application>().filesDir)
+        return vols.firstOrNull { it.matchesPath(selectedPath) } ?: vols.first()
+    }
+
+    fun selectVolume(vol: Vol) {
+        if (_ui.value.running) return
+        val path = vol.dir.absolutePath
+        updateSettings { it.copy(volumePath = path) }
     }
 
     fun updateSettings(block: (AppSettings) -> AppSettings) {
@@ -118,6 +134,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop() {
+        if (!_ui.value.running) return
+        _ui.update { it.copy(stopping = true) }
+        BenchmarkEngine.cancelNow()
         job?.cancel()
     }
 
@@ -130,7 +149,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val s = _settings.value
-        val vol = currentVolume()
+        val vol = currentVolume(_volumes.value, s.volumePath)
         val volLabel = vol.label(str)
         val tests = TestType.entries.filter { it in cur.selected }
         val cfg = BenchConfig(
@@ -143,15 +162,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             threads = s.threads,
             ramCache = s.ramCache,
         )
+        _live.value = LiveBenchState(
+            phase = Phase.PREPARING,
+            progress = 0f,
+            liveBytesPerSec = 0.0,
+            liveIops = 0.0,
+            chart = emptyList(),
+        )
         _ui.update {
             it.copy(
                 running = true,
+                stopping = false,
                 currentTest = tests.first(),
-                phase = Phase.PREPARING,
-                progress = 0f,
-                liveBytesPerSec = 0.0,
-                liveIops = 0.0,
-                chart = emptyList(),
                 results = emptyMap(),
                 lastVolumeKind = vol.kind,
                 lastVolumeLabel = volLabel,
@@ -163,11 +185,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val res = BenchmarkEngine.run(cfg) { ev -> onEvent(ev, tests) }
                 val latestStr = strings()
                 val latestVolLabel = vol.label(latestStr)
+                _live.value = LiveBenchState(phase = Phase.IDLE, progress = 1f)
                 _ui.update {
                     it.copy(
                         running = false,
-                        phase = Phase.IDLE,
-                        progress = 1f,
+                        stopping = false,
                         results = res,
                         lastVolumeLabel = latestVolLabel,
                         message = latestStr.msgTestSaved,
@@ -175,23 +197,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 saveHistory(res, latestVolLabel, s)
             } catch (e: CancellationException) {
-                _ui.update {
-                    it.copy(running = false, phase = Phase.IDLE, progress = 0f, message = strings().msgTestStopped)
-                }
-                throw e
-            } catch (e: LowSpaceException) {
+                _live.value = LiveBenchState(phase = Phase.IDLE, progress = 0f)
                 _ui.update {
                     it.copy(
                         running = false,
-                        phase = Phase.IDLE,
+                        stopping = false,
+                        message = strings().msgTestStopped,
+                    )
+                }
+                throw e
+            } catch (e: LowSpaceException) {
+                _live.value = LiveBenchState(phase = Phase.IDLE, progress = 0f)
+                _ui.update {
+                    it.copy(
+                        running = false,
+                        stopping = false,
                         message = strings().msgLowSpace(e.neededMb),
                     )
                 }
             } catch (e: Throwable) {
+                _live.value = LiveBenchState(phase = Phase.IDLE, progress = 0f)
                 _ui.update {
                     it.copy(
                         running = false,
-                        phase = Phase.IDLE,
+                        stopping = false,
                         message = e.message ?: strings().msgTestError,
                     )
                 }
@@ -200,27 +229,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onEvent(ev: BenchEvent, tests: List<TestType>) {
-        _ui.update { st ->
-            when (ev) {
-                is BenchEvent.Stage -> {
-                    val changed = st.currentTest != ev.test
-                    st.copy(
-                        currentTest = ev.test,
+        when (ev) {
+            is BenchEvent.Stage -> {
+                val changed = _ui.value.currentTest != ev.test
+                if (changed) {
+                    _ui.update { it.copy(currentTest = ev.test) }
+                }
+                _live.update { lv ->
+                    lv.copy(
                         phase = ev.phase,
-                        chart = if (changed) emptyList() else st.chart,
-                        liveBytesPerSec = if (changed) 0.0 else st.liveBytesPerSec,
-                        liveIops = if (changed) 0.0 else st.liveIops,
+                        chart = if (changed) emptyList() else lv.chart,
+                        liveBytesPerSec = if (changed) 0.0 else lv.liveBytesPerSec,
+                        liveIops = if (changed) 0.0 else lv.liveIops,
                     )
                 }
-                is BenchEvent.Tick -> {
-                    val idx = tests.indexOf(ev.test).coerceAtLeast(0)
-                    val nextChart = if (st.chart.size >= 120) {
-                        st.chart.drop(1) + ev.bytesPerSec.toFloat()
+            }
+            is BenchEvent.Tick -> {
+                val idx = tests.indexOf(ev.test).coerceAtLeast(0)
+                _live.update { lv ->
+                    val nextChart = if (lv.chart.size >= 90) {
+                        lv.chart.drop(1) + ev.bytesPerSec.toFloat()
                     } else {
-                        st.chart + ev.bytesPerSec.toFloat()
+                        lv.chart + ev.bytesPerSec.toFloat()
                     }
-                    st.copy(
-                        currentTest = ev.test,
+                    lv.copy(
                         phase = Phase.RUNNING,
                         progress = (idx + ev.fraction.coerceIn(0f, 1f)) / tests.size,
                         liveBytesPerSec = ev.bytesPerSec,
@@ -228,10 +260,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         chart = nextChart,
                     )
                 }
-                is BenchEvent.Done -> {
-                    val idx = tests.indexOf(ev.test).coerceAtLeast(0)
-                    st.copy(
-                        results = st.results + (ev.test to ev.stat),
+            }
+            is BenchEvent.Done -> {
+                val idx = tests.indexOf(ev.test).coerceAtLeast(0)
+                _ui.update { st ->
+                    st.copy(results = st.results + (ev.test to ev.stat))
+                }
+                _live.update { lv ->
+                    lv.copy(
                         progress = (idx + 1f) / tests.size,
                         liveBytesPerSec = ev.stat.bytesPerSec,
                         liveIops = ev.stat.iops,

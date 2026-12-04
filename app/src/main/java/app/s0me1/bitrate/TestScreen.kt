@@ -2,7 +2,6 @@
 
 package app.s0me1.bitrate
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +40,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -70,7 +69,7 @@ fun TestScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     val vols by vm.volumes.collectAsState()
     val strings = LocalStrings.current
     val ctx = LocalContext.current
-    val currentVol = vm.currentVolume(vols)
+    val currentVol = vm.currentVolume(vols, s.volumePath)
     val volLabel = currentVol.label(strings)
 
     Column(
@@ -80,10 +79,11 @@ fun TestScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        HeroCard(ui, s.unit, volLabel, strings)
+        HeroCard(vm, ui, s.unit, volLabel, strings)
 
         Button(
             onClick = { if (ui.running) vm.stop() else vm.start() },
+            enabled = !ui.stopping,
             modifier = Modifier.fillMaxWidth().height(64.dp),
             shape = RoundedCornerShape(32.dp),
             colors = if (ui.running) {
@@ -213,7 +213,14 @@ fun TestScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
 }
 
 @Composable
-private fun HeroCard(ui: UiState, unit: SpeedUnit, volLabel: String, strings: AppStrings) {
+private fun HeroCard(
+    vm: MainViewModel,
+    ui: UiState,
+    unit: SpeedUnit,
+    volLabel: String,
+    strings: AppStrings,
+) {
+    val live by vm.live.collectAsState()
     val fg = MaterialTheme.colorScheme.onPrimaryContainer
     Card(
         shape = RoundedCornerShape(36.dp),
@@ -231,7 +238,7 @@ private fun HeroCard(ui: UiState, unit: SpeedUnit, volLabel: String, strings: Ap
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                val (v, u) = speedParts(ui.liveBytesPerSec, unit)
+                val (v, u) = speedParts(live.liveBytesPerSec, unit)
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         v,
@@ -246,31 +253,32 @@ private fun HeroCard(ui: UiState, unit: SpeedUnit, volLabel: String, strings: Ap
                     )
                 }
                 if (test?.isRandom == true) {
-                    Text("${fmtIops(ui.liveIops)} IOPS", style = MaterialTheme.typography.titleMedium)
+                    Text("${fmtIops(live.liveIops)} IOPS", style = MaterialTheme.typography.titleMedium)
                 }
-                if (ui.chart.size >= 2) {
-                    SpeedChart(ui.chart, fg, Modifier.fillMaxWidth().height(96.dp))
+                if (live.chart.size >= 2) {
+                    SpeedChart(live.chart, fg, Modifier.fillMaxWidth().height(96.dp))
                 }
-                val p by animateFloatAsState(targetValue = ui.progress, label = "progress")
-                if (ui.phase == Phase.PREPARING || ui.phase == Phase.SYNCING) {
-                    LinearWavyProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
+                if (live.phase == Phase.PREPARING || live.phase == Phase.SYNCING) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
                         color = fg,
                         trackColor = fg.copy(alpha = 0.2f),
+                        strokeCap = StrokeCap.Round,
                     )
                 } else {
-                    LinearWavyProgressIndicator(
-                        progress = { p },
-                        modifier = Modifier.fillMaxWidth(),
+                    LinearProgressIndicator(
+                        progress = { live.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
                         color = fg,
                         trackColor = fg.copy(alpha = 0.2f),
+                        strokeCap = StrokeCap.Round,
                     )
                 }
                 Text(
-                    when (ui.phase) {
+                    when (live.phase) {
                         Phase.PREPARING -> strings.preparingFile
                         Phase.SYNCING -> strings.syncingData
-                        else -> strings.measuringPct((ui.progress * 100).toInt())
+                        else -> strings.measuringPct((live.progress * 100).toInt())
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -370,10 +378,14 @@ private fun ResultCard(
                 }
                 Text(
                     when {
-                        test.isRandom -> "${fmtIops(stat.iops)} IOPS\n${strings.latencyLabel(fmtLatency(stat.latencyUs))}"
-                        test == TestType.SUSTAINED_WRITE -> "${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}\n${strings.stabilityLabel(speedInline(stat.minBytesPerSec, unit))}"
-                        test == TestType.RAM_TEST -> "${strings.ramBufferInfo}\n${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
-                        else -> "${strings.blockRandomInfo}\n${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
+                        test.isRandom -> "${fmtIops(stat.iops)} IOPS
+${strings.latencyLabel(fmtLatency(stat.latencyUs))}"
+                        test == TestType.SUSTAINED_WRITE -> "${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}
+${strings.stabilityLabel(speedInline(stat.minBytesPerSec, unit))}"
+                        test == TestType.RAM_TEST -> "${strings.ramBufferInfo}
+${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
+                        else -> "${strings.blockRandomInfo}
+${strings.peakLabel(speedInline(stat.peakBytesPerSec, unit))}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

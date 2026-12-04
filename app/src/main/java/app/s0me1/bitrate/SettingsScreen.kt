@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
@@ -34,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -86,7 +90,13 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         vm.refreshVolumes()
     }
 
-    val currentVol = vm.currentVolume(vols)
+    val currentVol = remember(vols, s.volumePath) {
+        vm.currentVolume(vols, s.volumePath)
+    }
+
+    val currentVolSpace by produceState(initialValue = SpaceInfo(0L, 0L), key1 = currentVol.dir.absolutePath) {
+        value = withContext(Dispatchers.IO) { spaceOf(currentVol.dir) }
+    }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -248,12 +258,21 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     vols.forEach { v ->
-                        val isSel = v.dir.absolutePath == currentVol.dir.absolutePath
+                        val isSel = v.id == currentVol.id
                         FilterChip(
                             selected = isSel,
-                            onClick = { vm.updateSettings { it.copy(volumePath = v.dir.absolutePath) } },
-                            enabled = !ui.running,
+                            onClick = { vm.selectVolume(v) },
+                            enabled = !ui.running && v.writable,
                             label = { Text(v.label(strings)) },
+                            leadingIcon = if (isSel) {
+                                {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                }
+                            } else null,
                         )
                     }
                 }
@@ -262,6 +281,14 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (currentVolSpace.total > 0L) {
+                    Text(
+                        "${strings.available}: ${fmtBytes(currentVolSpace.free)} / ${strings.total}: ${fmtBytes(currentVolSpace.total)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
                 Text(
                     strings.locationHint,
                     style = MaterialTheme.typography.bodySmall,
