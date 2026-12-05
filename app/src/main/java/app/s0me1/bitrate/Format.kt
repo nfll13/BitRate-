@@ -134,5 +134,5 @@ fun shareText(ctx: Context, text: String, chooserTitle: String) {
 
 fun copyText(ctx: Context, text: String) {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("BitRate", text))
+    cm.setPrimaryClip(ClipData.newPlainText("MaterialDisk", text))
 }

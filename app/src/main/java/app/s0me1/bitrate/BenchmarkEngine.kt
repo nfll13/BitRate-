@@ -10,6 +10,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
@@ -46,10 +47,16 @@ object BenchmarkEngine {
     private const val READ_DROP_CHUNK_BYTES = 16L shl 20 // Drop read-ahead cache setiap 16 MB
     private const val RAM_WORKER_BUF_BYTES = 4 shl 20 // 4 MB src + 4 MB dst per thread (32 MB total across 4 threads)
     private const val TICK_NS = 150_000_000L // ~6.7 Hz smooth chart sampling
+    private const val RAND_SYNC_INTERVAL_MS = 275L // sinkronisasi global tulis acak (fdatasync)
     private const val POSIX_FADV_DONTNEED = 4
 
     @Volatile
     private var cancelRequested = false
+
+    /** true selama run() masih berjalan (termasuk pembersihan setelah Stop). */
+    @Volatile
+    var isBusy: Boolean = false
+        private set
     private val activeCloseables = CopyOnWriteArrayList<Closeable>()
 
     private val posixFadviseInvoker: ((FileDescriptor, Long, Long, Int) -> Unit)? by lazy {
@@ -147,6 +154,7 @@ object BenchmarkEngine {
 
     suspend fun run(cfg: BenchConfig, emit: (BenchEvent) -> Unit): Map<TestType, Stat> =
         withContext(Dispatchers.IO) {
+            isBusy = true
             cancelRequested = false
             activeCloseables.clear()
 
@@ -246,6 +254,7 @@ object BenchmarkEngine {
                 randFile.delete()
                 sustainedFile.delete()
                 evictFile.delete()
+                isBusy = false
             }
             results
         }
@@ -293,6 +302,7 @@ object BenchmarkEngine {
      *    yang mengabaikan posix_fadvise).
      */
     private fun flushAndEvictFileCache(targetFile: File, dir: File, targetBytes: Long) {
+        checkCancelled()
         try {
             useTracked(RandomAccessFile(targetFile, "rw")) { raf ->
                 raf.fd.sync()
@@ -303,6 +313,7 @@ object BenchmarkEngine {
         } catch (_: Throwable) {
         }
 
+        checkCancelled()
         val safeFreeDisk = (dir.usableSpace - (96L shl 20)).coerceAtLeast(0L)
         if (safeFreeDisk < (64L shl 20)) return
 
@@ -348,6 +359,7 @@ object BenchmarkEngine {
         }
 
         // Jalankan posix_fadvise ulang pada file target setelah eviksi LRU selesai
+        checkCancelled()
         try {
             useTracked(RandomAccessFile(targetFile, "r")) { raf ->
                 dropCache(raf.fd, 0L, 0L)
@@ -506,17 +518,12 @@ object BenchmarkEngine {
                             rnd.nextBytes(tmp)
                             bb.put(tmp)
                         }
-                        var localOps = 0L
                         while (!cancelRequested && isActive && System.nanoTime() - t0 < durationNs) {
                             val pos = rnd.nextLong(blocks) * RAND_BLOCK
                             bb.clear()
                             val s = System.nanoTime()
                             if (write) {
                                 ch.write(bb, pos)
-                                localOps++
-                                if (!cfg.ramCache && (localOps and 127L) == 0L) {
-                                    ch.force(false)
-                                }
                             } else {
                                 ch.read(bb, pos)
                             }
@@ -524,6 +531,24 @@ object BenchmarkEngine {
                             ops.incrementAndGet()
                         }
                     }
+                }
+
+                // Sinkronisasi global berkala: satu fdatasync tiap ~275 ms untuk semua thread,
+                // bukan tiap N operasi per thread, supaya thread tidak macet serentak (grafik tidak bergerigi).
+                val syncer = if (write && !cfg.ramCache) {
+                    launch(Dispatchers.IO) {
+                        while (isActive && !cancelRequested && System.nanoTime() - t0 < durationNs) {
+                            delay(RAND_SYNC_INTERVAL_MS)
+                            try {
+                                ch.force(false)
+                            } catch (_: ClosedChannelException) {
+                                break
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                } else {
+                    null
                 }
 
                 var lastT = t0
@@ -548,6 +573,7 @@ object BenchmarkEngine {
                     lastOps = cur
                 }
                 jobs.awaitAll()
+                syncer?.cancel()
             }
 
             checkCancelled()

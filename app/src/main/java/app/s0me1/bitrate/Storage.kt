@@ -218,22 +218,30 @@ fun listVolumes(ctx: Context): List<Vol> {
     return list
 }
 
-/** Menghapus file sementara sisa benchmark jika sebelumnya aplikasi terhenti paksa / force close. */
-fun cleanupOrphanTempFiles(ctx: Context) {
+/**
+ * Menghapus file sementara sisa benchmark jika sebelumnya aplikasi terhenti paksa / force close.
+ * Mencakup penyimpanan internal dan seluruh volume eksternal (SD Card / USB) yang tersedia.
+ */
+fun cleanupOrphanTempFiles(ctx: Context, extraDirs: List<File> = emptyList()) {
     val dirs = LinkedHashSet<File>()
     dirs += ctx.filesDir
     try {
         ctx.getExternalFilesDirs(null).filterNotNull().forEach { dirs += it }
     } catch (_: Exception) {
     }
+    extraDirs.forEach { dirs += it }
     dirs.forEach { dir ->
         try {
-            File(dir, BenchmarkEngine.SEQ_NAME).delete()
-            File(dir, BenchmarkEngine.RAND_NAME).delete()
-            File(dir, BenchmarkEngine.SUSTAINED_NAME).delete()
             dir.listFiles()?.forEach { child ->
-                if (child.isFile && child.name.startsWith("bitrate_") && child.name.endsWith(".tmp")) {
-                    child.delete()
+                if (!child.isFile) return@forEach
+                val n = child.name
+                val ours = ((n.startsWith("bitrate_") || n.startsWith("materialdisk_")) && n.endsWith(".tmp")) ||
+                    n.startsWith(".bitrate_probe_")
+                if (ours) {
+                    try {
+                        child.delete()
+                    } catch (_: Exception) {
+                    }
                 }
             }
         } catch (_: Exception) {

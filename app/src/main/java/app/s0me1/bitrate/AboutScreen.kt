@@ -2,6 +2,7 @@
 
 package app.s0me1.bitrate
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -89,15 +95,14 @@ fun AboutScreen(onBack: () -> Unit) {
                             .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Rounded.Speed,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
+                        DiskRingLogo(
+                            arc = MaterialTheme.colorScheme.onPrimary,
+                            track = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.3f),
                             modifier = Modifier.size(52.dp),
                         )
                     }
                     Text(
-                        "BitRate",
+                        "MaterialDisk",
                         style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -204,5 +209,34 @@ private fun Bullets(items: List<String>) {
                 Text(it, style = MaterialTheme.typography.bodyMedium)
             }
         }
+    }
+}
+
+/** Logo: lingkaran storage terisi 75%. */
+@Composable
+private fun DiskRingLogo(arc: Color, track: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.17f
+        val d = size.minDimension - stroke
+        val topLeft = Offset(stroke / 2f, stroke / 2f)
+        val arcSize = Size(d, d)
+        drawArc(
+            color = track,
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = stroke),
+        )
+        drawArc(
+            color = arc,
+            startAngle = -90f,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
     }
 }

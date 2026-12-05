@@ -7,12 +7,16 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Faktor smoothing EMA khusus titik grafik live (tidak memengaruhi skor akhir). */
+private const val CHART_EMA_ALPHA = 0.35f
 
 data class UiState(
     val selected: Set<TestType> = defaultSelectedTests,
@@ -69,7 +73,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (detectedVols.isNotEmpty()) {
                 _volumes.value = detectedVols
             }
-            cleanupOrphanTempFiles(getApplication())
+            if (!BenchmarkEngine.isBusy) {
+                cleanupOrphanTempFiles(getApplication(), _volumes.value.map { it.dir })
+            }
         }
     }
 
@@ -182,6 +188,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         job = viewModelScope.launch {
             try {
+                // Jika tes sebelumnya masih membersihkan file setelah Stop, tunggu sampai selesai
+                while (BenchmarkEngine.isBusy) delay(30)
                 val res = BenchmarkEngine.run(cfg) { ev -> onEvent(ev, tests) }
                 val latestStr = strings()
                 val latestVolLabel = vol.label(latestStr)
@@ -229,6 +237,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onEvent(ev: BenchEvent, tests: List<TestType>) {
+        // Abaikan event susulan dari tes yang sudah dihentikan
+        if (!_ui.value.running) return
         when (ev) {
             is BenchEvent.Stage -> {
                 val changed = _ui.value.currentTest != ev.test
@@ -247,11 +257,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is BenchEvent.Tick -> {
                 val idx = tests.indexOf(ev.test).coerceAtLeast(0)
                 _live.update { lv ->
-                    val nextChart = if (lv.chart.size >= 90) {
-                        lv.chart.drop(1) + ev.bytesPerSec.toFloat()
-                    } else {
-                        lv.chart + ev.bytesPerSec.toFloat()
-                    }
+                    val raw = ev.bytesPerSec.toFloat()
+                    val prev = lv.chart.lastOrNull()
+                    val smooth = if (prev == null) raw else prev + CHART_EMA_ALPHA * (raw - prev)
+                    val nextChart = if (lv.chart.size >= 90) lv.chart.drop(1) + smooth else lv.chart + smooth
                     lv.copy(
                         phase = Phase.RUNNING,
                         progress = (idx + ev.fraction.coerceIn(0f, 1f)) / tests.size,

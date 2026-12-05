@@ -211,7 +211,7 @@ fun HistoryScreen(vm: MainViewModel) {
                                         onClick = {
                                             backupMenuOpen = false
                                             val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                                            exportJsonLauncher.launch("BitRate_Backup_$stamp.json")
+                                            exportJsonLauncher.launch("MaterialDisk_Backup_$stamp.json")
                                         },
                                     )
                                     DropdownMenuItem(
@@ -220,7 +220,7 @@ fun HistoryScreen(vm: MainViewModel) {
                                         onClick = {
                                             backupMenuOpen = false
                                             val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                                            exportCsvLauncher.launch("BitRate_Results_$stamp.csv")
+                                            exportCsvLauncher.launch("MaterialDisk_Results_$stamp.csv")
                                         },
                                     )
                                     DropdownMenuItem(

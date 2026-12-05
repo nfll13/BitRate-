@@ -167,7 +167,7 @@ fun MainScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("BitRate", fontWeight = FontWeight.Bold) },
+                title = { Text("MaterialDisk", fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = onAbout) {
                         Icon(Icons.Rounded.Info, contentDescription = strings.titleInfo)
