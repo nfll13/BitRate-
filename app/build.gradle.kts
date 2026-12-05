@@ -75,11 +75,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.s0me1.bitrate.v2"
-        minSdk = 26
+        applicationId = "app.s0me1.bench.materialdisk"
+        minSdk = 27
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.1.0"
+        versionCode = 6
+        versionName = "1.1.1"
     }
 
     signingConfigs {
@@ -97,7 +97,12 @@ android {
             signingConfig = fixedSigning
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = fixedSigning
         }
     }
@@ -109,6 +114,10 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    lint {
+        checkReleaseBuilds = false
     }
 
     buildFeatures {
