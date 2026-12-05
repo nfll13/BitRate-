@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="logo.png" width="128" alt="logo"/>
+<img src="logo.png" width="128" alt="MaterialDisk logo"/>
 
-# BitRate
+# MaterialDisk
 
 **A modern, non-synthetic Android storage & memory benchmark utility — Sequential, Random 4K, Sustained Stress Write, RAM Bandwidth, IOPS & Latency.** Built with Kotlin, Jetpack Compose, and Material Design 3 Expressive.
 
@@ -31,6 +31,18 @@
 The project is configured with **JDK 17**, **Android Gradle Plugin 8.10.1**, **Kotlin 2.1.0**, and **Android SDK 36**.
 
 ```bash
-git clone [https://github.com/s0meone-dev/BitRate.git](https://github.com/s0meone-dev/BitRate.git)
+git clone https://github.com/s0meone-dev/BitRate.git
 cd BitRate
 ./gradlew assembleRelease
+```
+
+## Changelog
+
+### 1.1.1
+- Rebrand menjadi **MaterialDisk** (`app.s0me1.bench.materialdisk`). ID aplikasi baru, jadi pengguna 1.1.0 perlu install ulang (1.1.0 tidak tertimpa).
+- Ikon baru: lingkaran storage terisi 75%.
+- Fix: grafik Random Write 4K tidak lagi bergerigi (fdatasync per-thread diganti sinkronisasi global ~275 ms).
+- Fix: file sementara `*.tmp` dibersihkan di semua volume (internal, SD Card, USB) saat aplikasi dibuka.
+- Fix: tombol Stop langsung memutus eviksi page cache di fase Preparing, dan tes baru menunggu pembersihan sebelumnya selesai.
+- Optimisasi: smoothing EMA pada grafik live (skor, IOPS, dan latensi tidak berubah).
+- Build release memakai R8 (lebih ringan dan mulus). Minimum Android naik ke 8.1 (API 27).
