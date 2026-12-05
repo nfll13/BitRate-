@@ -3,19 +3,17 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Lintasan penuh -->
     <path
-        android:pathData="M32,72 A26,26 0 1 1 76,72"
+        android:pathData="M54,29 A25,25 0 1 1 54,79 A25,25 0 1 1 54,29"
         android:fillColor="#00000000"
-        android:strokeColor="#38BDF8"
-        android:strokeWidth="7"
-        android:strokeLineCap="round" />
+        android:strokeColor="#2E4670"
+        android:strokeWidth="11" />
+    <!-- Terisi 75% -->
     <path
-        android:pathData="M54,58 L67,44"
+        android:pathData="M54,29 A25,25 0 1 1 29,54"
         android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="6"
+        android:strokeColor="#9ECAFF"
+        android:strokeWidth="11"
         android:strokeLineCap="round" />
-    <path
-        android:pathData="M54,58 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0"
-        android:fillColor="#FFFFFF" />
 </vector>
